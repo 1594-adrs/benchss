@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod event;
 mod tools;
 
-pub use tools::{Limits, ToolDef, board_text, intro, tool_defs};
+pub use event::{Event, ForfeitReason, MatchRecord, MatchResult};
+pub use tools::{Limits, ToolDef, Turn, TurnError, board_text, intro, tool_defs, turn_prompt};

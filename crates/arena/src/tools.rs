@@ -1,11 +1,16 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use benchss_rules::{Color, Game, Move, Outcome, Piece, RuleSet, Square};
+use benchss_rules::{Color, Game, Move, Outcome, Piece, PlayError, RuleSet, Square};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::event::{Event, Recorder};
+
 const STANDARD_LETTERS: &str = "kqrbnp";
+const TURN_OVER: &str = "error: your turn is over.";
+const MAX_SIMULATED: usize = 16;
+const ECHO_CHARS: usize = 20;
 
 /// Per-turn limits of one player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,8 +179,7 @@ pub fn intro(rules: &RuleSet, color: Color, limits: &Limits) -> String {
     lines.join("\n")
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
-pub(crate) fn turn_prompt_text(game: &Game) -> String {
+fn turn_prompt_text(game: &Game) -> String {
     let opening = match game.moves().last() {
         Some(mv) => format!("Opponent played {mv}. Your move."),
         None => "Game start. Your move.".to_owned(),
@@ -183,39 +187,251 @@ pub(crate) fn turn_prompt_text(game: &Game) -> String {
     format!("{opening}\n{}", board_text(game))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The message that opens each turn: the opponent's last move and the board. It is not a tool call and emits no event.
+pub fn turn_prompt(turn: &Turn<'_>) -> String {
+    turn_prompt_text(turn.game())
+}
 
-    #[test]
-    fn turn_prompt_at_game_start() {
-        let game = Game::new(RuleSet::standard().start());
-        assert_eq!(
-            turn_prompt_text(&game),
-            "Game start. Your move.\n\
-             8 r n b q k b n r\n\
-             7 p p p p p p p p\n\
-             6 . . . . . . . .\n\
-             5 . . . . . . . .\n\
-             4 . . . . . . . .\n\
-             3 . . . . . . . .\n\
-             2 P P P P P P P P\n\
-             1 R N B Q K B N R\n  \
-             a b c d e f g h\n\
-             white to move. last: -\n\
-             fen: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-        );
+/// Why [`Turn::play`] rejected a move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum TurnError {
+    /// The move is not legal in the current position; nothing changed.
+    #[error("illegal move {0}")]
+    Illegal(Move),
+    /// The turn is already over; the game was not touched.
+    #[error("the turn is over")]
+    TurnOver,
+}
+
+/// One player's turn: runs tools, counts them against the player's [`Limits`] and publishes events.
+pub struct Turn<'a> {
+    game: &'a mut Game,
+    recorder: &'a mut Recorder,
+    color: Color,
+    limits: Limits,
+    calls: u32,
+    simulations: u32,
+    moved: bool,
+}
+
+impl<'a> Turn<'a> {
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn new(game: &'a mut Game, limits: Limits, recorder: &'a mut Recorder) -> Turn<'a> {
+        let color = game.position().side_to_move();
+        Turn {
+            game,
+            recorder,
+            color,
+            limits,
+            calls: 0,
+            simulations: 0,
+            moved: false,
+        }
     }
 
-    #[test]
-    fn turn_prompt_after_opponent_move() {
-        let mut game = Game::new(RuleSet::standard().start());
-        game.play("e2e4".parse().unwrap()).unwrap();
-        let prompt = turn_prompt_text(&game);
-        assert_eq!(
-            prompt,
-            format!("Opponent played e2e4. Your move.\n{}", board_text(&game))
-        );
-        assert!(prompt.contains("\nblack to move. last: e2e4\n"));
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn out_of_calls(&self) -> bool {
+        !self.moved && self.calls >= self.limits.tool_calls
     }
 }
+
+impl Turn<'_> {
+    /// Runs a tool by name for a model and returns its text; errors are text too and never end the turn.
+    pub fn call(&mut self, name: &str, args: &Value) -> String {
+        if self.over() {
+            return TURN_OVER.to_owned();
+        }
+        self.calls += 1;
+        let (mut result, played) = self.dispatch(name, args);
+        if played.is_none() && self.limits.tool_calls.saturating_sub(self.calls) == 1 {
+            result.push_str("\n1 call left. Call move.");
+        }
+        self.recorder.emit(Event::ToolCalled {
+            color: self.color,
+            name: name.to_owned(),
+            args: args.to_string(),
+            result: result.clone(),
+        });
+        if let Some(mv) = played {
+            self.emit_moved(mv);
+        }
+        result
+    }
+
+    /// Plays a move for a player without tools (human, engine); spends no tool call.
+    pub fn play(&mut self, mv: Move) -> Result<(), TurnError> {
+        if self.over() {
+            return Err(TurnError::TurnOver);
+        }
+        self.game.play(mv).map_err(|_| TurnError::Illegal(mv))?;
+        self.moved = true;
+        self.emit_moved(mv);
+        Ok(())
+    }
+
+    /// Publishes a whole message of the player, such as model reasoning or an engine `info` line.
+    pub fn say(&mut self, text: &str) {
+        self.recorder.emit(Event::Said {
+            color: self.color,
+            text: text.to_owned(),
+        });
+    }
+
+    /// The game, including the move of this turn once played.
+    pub fn game(&self) -> &Game {
+        self.game
+    }
+
+    /// The side of the player whose turn this is.
+    pub fn color(&self) -> Color {
+        self.color
+    }
+
+    /// The limits of this player.
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// Whether the player has moved.
+    pub fn moved(&self) -> bool {
+        self.moved
+    }
+
+    /// Whether the turn is over: the player moved or used up its tool calls.
+    pub fn over(&self) -> bool {
+        self.moved || self.calls >= self.limits.tool_calls
+    }
+
+    fn dispatch(&mut self, name: &str, args: &Value) -> (String, Option<Move>) {
+        match normalize(name).as_str() {
+            "board" => (board_text(self.game), None),
+            "legal_moves" => (self.legal_moves(args), None),
+            "simulate" => (self.simulate(args), None),
+            "move" => self.move_tool(args),
+            other => (
+                format!(
+                    "error: unknown tool \"{}\". Tools: board, legal_moves, simulate, move.",
+                    echo(other)
+                ),
+                None,
+            ),
+        }
+    }
+
+    fn legal_moves(&self, args: &Value) -> String {
+        let Some(from) = text_arg(args, "from") else {
+            return missing("legal_moves", "from", "e2");
+        };
+        let filter = if from.is_empty() {
+            None
+        } else {
+            match from.parse::<Square>() {
+                Ok(sq) => Some(sq),
+                Err(_) => {
+                    return format!("error: \"{}\" is not a square. Use e.g. e2.", echo(&from));
+                }
+            }
+        };
+        let mut moves: Vec<String> = self
+            .game
+            .position()
+            .legal_moves()
+            .into_iter()
+            .filter(|mv| filter.is_none_or(|sq| mv.from == sq))
+            .map(|mv| mv.to_string())
+            .collect();
+        moves.sort();
+        if moves.is_empty() {
+            "none".to_owned()
+        } else {
+            moves.join(" ")
+        }
+    }
+
+    fn simulate(&mut self, args: &Value) -> String {
+        let text = match text_arg(args, "moves") {
+            Some(text) if !text.is_empty() => text,
+            _ => return missing("simulate", "moves", "e2e4 e7e5"),
+        };
+        if self.simulations >= self.limits.simulations {
+            return "error: no simulations left this turn. Call move.".to_owned();
+        }
+        self.simulations += 1;
+        let steps: Vec<&str> = text.split_whitespace().collect();
+        if steps.len() > MAX_SIMULATED {
+            return format!("error: at most {MAX_SIMULATED} moves per simulate.");
+        }
+        let mut copy = self.game.clone();
+        for (i, step) in steps.into_iter().enumerate() {
+            let n = i + 1;
+            let Ok(mv) = step.parse::<Move>() else {
+                return format!(
+                    "error: step {n}: \"{}\" is not a move. Use UCI like e2e4 or e7e8q.",
+                    echo(step)
+                );
+            };
+            match copy.play(mv) {
+                Ok(()) => {}
+                Err(PlayError::GameOver) => {
+                    return format!("error: step {n}: the game is already over.");
+                }
+                Err(PlayError::Illegal(_)) => return format!("error: step {n}: {mv} is illegal."),
+            }
+        }
+        format!("simulated:\n{}", board_text(&copy))
+    }
+
+    fn move_tool(&mut self, args: &Value) -> (String, Option<Move>) {
+        let text = match text_arg(args, "move") {
+            Some(text) if !text.is_empty() => text,
+            _ => return (missing("move", "move", "e2e4"), None),
+        };
+        let Ok(mv) = text.parse::<Move>() else {
+            return (
+                format!(
+                    "error: \"{}\" is not a move. Use UCI like e2e4 or e7e8q.",
+                    echo(&text)
+                ),
+                None,
+            );
+        };
+        match self.game.play(mv) {
+            Ok(()) => {
+                self.moved = true;
+                ("ok".to_owned(), Some(mv))
+            }
+            Err(_) => (format!("error: {mv} is illegal. Call legal_moves."), None),
+        }
+    }
+
+    fn emit_moved(&mut self, mv: Move) {
+        self.recorder.emit(Event::Moved {
+            color: self.color,
+            mv: mv.to_string(),
+            fen: self.game.position().to_fen(),
+        });
+    }
+}
+
+fn normalize(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+fn echo(text: &str) -> String {
+    text.chars().take(ECHO_CHARS).collect()
+}
+
+fn missing(tool: &str, arg: &str, example: &str) -> String {
+    format!("error: {tool} needs {arg} as text, e.g. {example}.")
+}
+
+fn text_arg(args: &Value, key: &str) -> Option<String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Some(String::new()),
+        Some(Value::String(text)) => Some(normalize(text)),
+        Some(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

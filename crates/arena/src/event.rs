@@ -1,0 +1,179 @@
+use benchss_rules::Color;
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+
+/// Something that happened in a match, in the order it happened.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The match began.
+    Started {
+        /// `RuleSet::name()` of the variant.
+        variant: String,
+        /// `RuleSet::to_json()`, enough to rebuild the variant.
+        variant_json: String,
+        /// FEN of the start position.
+        start_fen: String,
+        /// Name of the white player.
+        white: String,
+        /// Name of the black player.
+        black: String,
+    },
+    /// A player's turn began.
+    TurnStarted {
+        /// The player to move.
+        color: Color,
+        /// Half-moves played in this match so far, from 0.
+        ply: u32,
+    },
+    /// A player called a tool.
+    ToolCalled {
+        /// The calling player.
+        color: Color,
+        /// Tool name as received.
+        name: String,
+        /// Arguments as JSON text.
+        args: String,
+        /// The text returned to the player.
+        result: String,
+    },
+    /// A whole message from a player, such as model reasoning or an engine `info` line.
+    Said {
+        /// The speaking player.
+        color: Color,
+        /// The message.
+        text: String,
+    },
+    /// A move was played.
+    Moved {
+        /// The moving player.
+        color: Color,
+        /// The move in UCI.
+        mv: String,
+        /// FEN after the move.
+        fen: String,
+    },
+    /// The match ended.
+    Ended {
+        /// How it ended.
+        result: MatchResult,
+    },
+}
+
+/// How a match ended.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum MatchResult {
+    /// The rules ended the game.
+    Rules {
+        /// One of `checkmate`, `stalemate`, `insufficient material`, `repetition`, `fifty moves`.
+        outcome: String,
+        /// The winner, or `None` for a draw.
+        winner: Option<Color>,
+    },
+    /// A player lost by forfeit.
+    Forfeit {
+        /// The player who forfeited.
+        loser: Color,
+        /// Why.
+        reason: ForfeitReason,
+    },
+    /// The match was stopped from outside.
+    Stopped,
+}
+
+impl MatchResult {
+    /// The winning side, or `None` for a draw or a stopped match.
+    pub fn winner(&self) -> Option<Color> {
+        match self {
+            MatchResult::Rules { winner, .. } => *winner,
+            MatchResult::Forfeit { loser, .. } => Some(match loser {
+                Color::White => Color::Black,
+                Color::Black => Color::White,
+            }),
+            MatchResult::Stopped => None,
+        }
+    }
+}
+
+/// Why a player forfeited.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum ForfeitReason {
+    /// The turn ended without a move.
+    NoMove,
+    /// The tool call limit ran out without a move.
+    ToolCalls,
+    /// The turn time ran out without a move.
+    Timeout,
+    /// The player returned an error, with its message.
+    PlayerError(String),
+}
+
+/// Every event of a match, in order.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MatchRecord {
+    /// The events, from `Started` to `Ended`.
+    pub events: Vec<Event>,
+}
+
+impl MatchRecord {
+    /// The result, or `None` if the record has no `Ended` event.
+    pub fn result(&self) -> Option<&MatchResult> {
+        self.events.iter().find_map(|event| match event {
+            Event::Ended { result } => Some(result),
+            _ => None,
+        })
+    }
+}
+
+/// The single path for events: appended to the record and sent to subscribers.
+pub(crate) struct Recorder {
+    pub(crate) sender: broadcast::Sender<Event>,
+    pub(crate) events: Vec<Event>,
+}
+
+impl Recorder {
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn new(capacity: usize) -> Recorder {
+        Recorder {
+            sender: broadcast::Sender::new(capacity),
+            events: Vec::new(),
+        }
+    }
+
+    pub(crate) fn emit(&mut self, event: Event) {
+        let _ = self.sender.send(event.clone());
+        self.events.push(event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn winner_and_result() {
+        let forfeit = MatchResult::Forfeit {
+            loser: Color::White,
+            reason: ForfeitReason::PlayerError("down".into()),
+        };
+        assert_eq!(forfeit.winner(), Some(Color::Black));
+        let draw = MatchResult::Rules {
+            outcome: "stalemate".into(),
+            winner: None,
+        };
+        assert_eq!(draw.winner(), None);
+        assert_eq!(MatchResult::Stopped.winner(), None);
+        let mut record = MatchRecord {
+            events: vec![Event::TurnStarted {
+                color: Color::White,
+                ply: 0,
+            }],
+        };
+        assert_eq!(record.result(), None);
+        record.events.push(Event::Ended {
+            result: forfeit.clone(),
+        });
+        assert_eq!(record.result(), Some(&forfeit));
+        let json = serde_json::to_string(&record).unwrap();
+        assert_eq!(serde_json::from_str::<MatchRecord>(&json).unwrap(), record);
+    }
+}
