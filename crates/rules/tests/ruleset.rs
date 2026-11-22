@@ -1,7 +1,10 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
-use benchss_rules::{BetzaError, Color, FenError, PieceLetter, RuleSet, RuleSetError};
+use benchss_rules::{
+    BetzaError, Color, FenError, Piece, PieceLetter, RuleSet, RuleSetError, Square,
+};
 
 const EXAMPLE: &str = r#"{
   "name": "capablanca-mini",
@@ -184,6 +187,89 @@ fn rejects_malformed_json() {
             "{json}"
         );
     }
+}
+
+fn assert_same_variant(original: &Arc<RuleSet>) {
+    let rebuilt = RuleSet::from_json(&original.to_json()).unwrap();
+    assert_eq!(rebuilt.name(), original.name());
+    assert_eq!(rebuilt.pieces(), original.pieces());
+    assert_eq!(rebuilt.promotion(), original.promotion());
+    assert_eq!(rebuilt.to_fairy_ini(), original.to_fairy_ini());
+    assert_eq!(rebuilt.start().to_fen(), original.start().to_fen());
+    assert_eq!(rebuilt.to_json(), original.to_json());
+}
+
+#[test]
+fn to_json_round_trips() {
+    assert_same_variant(&RuleSet::standard());
+    assert_same_variant(&RuleSet::from_json(EXAMPLE).unwrap());
+    assert_same_variant(&RuleSet::from_json(&variant(&piece("a", "BN"), "")).unwrap());
+}
+
+#[test]
+fn piece_lookup() {
+    let rules = RuleSet::from_json(EXAMPLE).unwrap();
+    let a = rules.piece(PieceLetter::new('a').unwrap()).unwrap();
+    assert_eq!(a.name, "Archbishop");
+    assert_eq!(
+        rules.piece(PieceLetter::new('q').unwrap()).unwrap().name,
+        "Queen"
+    );
+    assert_eq!(rules.piece(PieceLetter::new('z').unwrap()), None);
+    assert_eq!(
+        RuleSet::standard().piece(PieceLetter::new('a').unwrap()),
+        None
+    );
+}
+
+#[test]
+fn promotion_list() {
+    let chars =
+        |rules: &RuleSet| -> String { rules.promotion().iter().map(|l| l.to_char()).collect() };
+    assert_eq!(chars(&RuleSet::standard()), "qrbn");
+    assert_eq!(chars(&RuleSet::from_json(EXAMPLE).unwrap()), "qrbnac");
+    let json = variant(&piece("a", "BN"), r#", "promotion": ["a", "q"]"#);
+    assert_eq!(chars(&RuleSet::from_json(&json).unwrap()), "aq");
+}
+
+#[test]
+fn fairy_variant_name() {
+    assert_eq!(RuleSet::standard().fairy_variant(), "benchss-standard");
+    let rules = RuleSet::from_json(EXAMPLE).unwrap();
+    assert_eq!(rules.fairy_variant(), "benchss-capablanca-mini");
+    assert!(
+        rules
+            .to_fairy_ini()
+            .starts_with(&format!("[{}:chess]\n", rules.fairy_variant()))
+    );
+}
+
+#[test]
+fn position_rules_and_piece_chars() {
+    let rules = RuleSet::from_json(EXAMPLE).unwrap();
+    let start = rules.start();
+    assert!(Arc::ptr_eq(start.rules(), &rules));
+    let at = |s: &str| start.piece_at(s.parse::<Square>().unwrap()).unwrap();
+    assert_eq!(at("c1").to_char(), 'A');
+    assert_eq!(at("g8").to_char(), 'c');
+    assert_eq!(at("e2").to_char(), 'P');
+    assert_eq!(
+        Piece {
+            color: Color::Black,
+            letter: PieceLetter::new('k').unwrap()
+        }
+        .to_char(),
+        'k'
+    );
+}
+
+#[test]
+fn color_serde() {
+    assert_eq!(serde_json::to_string(&Color::White).unwrap(), "\"White\"");
+    assert_eq!(
+        serde_json::from_str::<Color>("\"Black\"").unwrap(),
+        Color::Black
+    );
 }
 
 #[test]

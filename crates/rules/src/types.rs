@@ -1,8 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
-/// Side of a piece or of the player to move.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+/// Side of a piece or of the player to move; serializes as `"White"` or `"Black"`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Color {
     /// The side that moves first.
     White,
@@ -46,6 +46,16 @@ pub struct Piece {
     pub color: Color,
     /// Type of the piece.
     pub letter: PieceLetter,
+}
+
+impl Piece {
+    /// The FEN character: uppercase for white, lowercase for black.
+    pub fn to_char(self) -> char {
+        match self.color {
+            Color::White => self.letter.to_char().to_ascii_uppercase(),
+            Color::Black => self.letter.to_char(),
+        }
+    }
 }
 
 /// One of the 64 board squares; `a1` is index 0 and `h8` is index 63.

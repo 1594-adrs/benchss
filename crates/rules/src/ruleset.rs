@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use serde::Deserialize;
+use serde_json::json;
 use thiserror::Error;
 
 use crate::betza::{self, BetzaError, Step};
@@ -211,15 +212,51 @@ impl RuleSet {
     }
 
     pub(crate) fn has_piece(&self, letter: PieceLetter) -> bool {
-        self.pieces.iter().any(|p| p.letter == letter)
+        self.piece(letter).is_some()
     }
 
     pub(crate) fn steps(&self, piece: Piece) -> &[Step] {
         &self.steps[piece.letter.index()][piece.color as usize]
     }
 
-    pub(crate) fn promotion(&self) -> &[PieceLetter] {
+    /// The piece types a pawn may promote to, in the order of the variant JSON.
+    pub fn promotion(&self) -> &[PieceLetter] {
         &self.promotion
+    }
+
+    /// The piece of the variant with this letter, if any.
+    pub fn piece(&self, letter: PieceLetter) -> Option<&PieceDef> {
+        self.pieces.iter().find(|p| p.letter == letter)
+    }
+
+    /// The Fairy-Stockfish variant name, `benchss-<name>`: the value of `UCI_Variant`.
+    pub fn fairy_variant(&self) -> String {
+        format!("benchss-{}", self.name)
+    }
+
+    /// The variant as JSON that [`RuleSet::from_json`] loads back into the same variant.
+    pub fn to_json(&self) -> String {
+        let pieces: Vec<serde_json::Value> = self
+            .pieces
+            .iter()
+            .skip(STANDARD_PIECES.len())
+            .map(|p| {
+                json!({
+                    "letter": p.letter.to_char(),
+                    "name": p.name,
+                    "betza": p.betza,
+                    "description": p.description,
+                })
+            })
+            .collect();
+        let promotion: Vec<char> = self.promotion.iter().map(|l| l.to_char()).collect();
+        json!({
+            "name": self.name,
+            "pieces": pieces,
+            "start_fen": self.start_fen,
+            "promotion": promotion,
+        })
+        .to_string()
     }
 
     /// The variant name, matching `[a-z0-9-]+`.
@@ -234,7 +271,7 @@ impl RuleSet {
 
     /// The variant as a Fairy-Stockfish `variants.ini` section named `benchss-<name>`.
     pub fn to_fairy_ini(&self) -> String {
-        let mut ini = format!("[benchss-{}:chess]\n", self.name);
+        let mut ini = format!("[{}:chess]\n", self.fairy_variant());
         for (i, piece) in self.pieces.iter().skip(STANDARD_PIECES.len()).enumerate() {
             ini.push_str(&format!(
                 "customPiece{} = {}:{}\n",

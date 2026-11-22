@@ -180,11 +180,7 @@ impl Position {
                             fen.push_str(&empty.to_string());
                             empty = 0;
                         }
-                        let c = piece.letter.to_char();
-                        fen.push(match piece.color {
-                            Color::White => c.to_ascii_uppercase(),
-                            Color::Black => c,
-                        });
+                        fen.push(piece.to_char());
                     }
                 }
             }
@@ -246,6 +242,11 @@ impl Position {
     /// The piece on `sq`, if any.
     pub fn piece_at(&self, sq: Square) -> Option<Piece> {
         self.board[sq.index()]
+    }
+
+    /// The variant this position belongs to.
+    pub fn rules(&self) -> &Arc<RuleSet> {
+        &self.rules
     }
 
     pub(crate) fn repetition_key(&self) -> RepetitionKey {
