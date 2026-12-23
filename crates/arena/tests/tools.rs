@@ -1,7 +1,11 @@
+use std::pin::Pin;
 use std::time::Duration;
 
-use benchss_arena::{Limits, board_text, intro, tool_defs};
+use benchss_arena::{
+    Event, Limits, Match, Player, PlayerError, Seat, Turn, board_text, intro, tool_defs,
+};
 use benchss_rules::{Color, Game, Position, RuleSet};
+use serde_json::{Value, json};
 
 const CAPABLANCA_MINI: &str = r#"{
   "name": "capablanca-mini",
@@ -249,4 +253,93 @@ fn intro_follows_limits() {
         intro(&rules, Color::White, &untimed)
             .ends_with("\nFinish every turn by calling move. Per turn you have 30 tool calls and 10 simulate calls. If you run out without moving, you lose.")
     );
+}
+
+struct Blunderer;
+
+impl Player for Blunderer {
+    fn name(&self) -> &str {
+        "blunderer"
+    }
+
+    fn take_turn<'a>(
+        &'a mut self,
+        turn: &'a mut Turn<'_>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), PlayerError>> + Send + 'a>> {
+        if turn.color() == Color::Black {
+            return Box::pin(async { Ok(()) });
+        }
+        let calls = [
+            ("castle", Value::Null),
+            ("legal_moves", json!({ "from": 5 })),
+            ("legal_moves", json!({ "from": "z9" })),
+            ("simulate", Value::Null),
+            ("simulate", json!({ "moves": "e2e4 xx" })),
+            ("simulate", json!({ "moves": "e2e4 e2e4" })),
+            ("simulate", json!({ "moves": "f2f3 e7e5 g2g4 d8h4 a2a3" })),
+            ("simulate", json!({ "moves": "e2e4 ".repeat(17) })),
+            ("simulate", json!({ "moves": "e2e4" })),
+            ("move", Value::Null),
+            ("move", json!({ "move": "e2e9" })),
+            ("move", json!({ "move": "e2e5" })),
+        ];
+        Box::pin(async move {
+            for (name, args) in calls {
+                turn.call(name, &args);
+            }
+            turn.play("e2e4".parse().unwrap()).unwrap();
+            let refused = turn.call("board", &Value::Null);
+            turn.say(&refused);
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn docs_list_every_tool_text_and_error() {
+    let doc = include_str!("../../../docs/tools.md");
+    for def in tool_defs() {
+        assert!(doc.contains(&format!("| `{}` | `{}` |", def.name, def.description)));
+        for (name, property) in def.parameters["properties"].as_object().unwrap() {
+            let description = property["description"].as_str().unwrap();
+            assert!(doc.contains(&format!("`{name}`")));
+            assert!(doc.contains(&format!("| `{description}` |")));
+        }
+    }
+
+    let limits = Limits {
+        simulations: 4,
+        ..Limits::default()
+    };
+    let seat = || Seat {
+        player: Box::new(Blunderer),
+        limits,
+    };
+    let record = Match::new(RuleSet::standard().start(), seat(), seat())
+        .run()
+        .await;
+    let mut errors: Vec<String> = record
+        .events
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::ToolCalled { result, .. } => Some(result),
+            Event::Said { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    errors.sort();
+    let mut documented: Vec<&str> = doc
+        .split('`')
+        .filter(|code| code.starts_with("error: "))
+        .collect();
+    documented.sort();
+    assert_eq!(documented, errors);
+}
+
+#[test]
+fn docs_show_the_real_board_and_intro() {
+    let doc = include_str!("../../../docs/tools.md").replace("\r\n", "\n");
+    let rules = RuleSet::from_json(CAPABLANCA_MINI).unwrap();
+    assert!(doc.contains(&board_text(&standard_after("e2e4"))));
+    assert!(doc.contains(&intro(&rules, Color::White, &Limits::default())));
 }
