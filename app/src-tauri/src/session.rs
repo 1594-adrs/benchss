@@ -8,7 +8,8 @@ use serde::Serialize;
 use tauri::async_runtime::JoinHandle;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::Receiver;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::config::{MatchConfig, rules};
@@ -166,20 +167,33 @@ pub fn stop_match(sessions: State<'_, Sessions>) {
 }
 
 /// Forwards a match to the window: first the events, then the human turn they led to.
-async fn run(game: Match, folder: PathBuf, mut asks: UnboundedReceiver<Message>, sink: Sink) {
-    let mut events = game.events();
-    let running = tauri::async_runtime::spawn(game.run());
+async fn forward(mut events: Receiver<Event>, mut asks: UnboundedReceiver<Message>, sink: &Sink) {
     loop {
         tokio::select! {
-            biased;
             event = events.recv() => match event {
                 Ok(event) => sink(Message::Event { event }),
                 Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => break,
             },
-            Some(ask) = asks.recv() => sink(ask),
+            Some(ask) = asks.recv() => {
+                // The events that led to this turn were sent before it and must arrive first.
+                loop {
+                    match events.try_recv() {
+                        Ok(event) => sink(Message::Event { event }),
+                        Err(TryRecvError::Lagged(_)) => {}
+                        Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                    }
+                }
+                sink(ask);
+            }
         }
     }
+}
+
+async fn run(game: Match, folder: PathBuf, asks: UnboundedReceiver<Message>, sink: Sink) {
+    let events = game.events();
+    let running = tauri::async_runtime::spawn(game.run());
+    forward(events, asks, &sink).await;
     let message = match running.await {
         Ok(record) => match save(&record, &folder) {
             Ok(path) => Message::Saved { path },

@@ -69,6 +69,7 @@ function finish(text: string) {
   stopButton.hidden = true;
   againButton.hidden = false;
   board.closePromotion();
+  board.ask([], () => {});
   showPlayers();
 }
 

@@ -36,6 +36,22 @@ async fn players_are_built_from_their_configuration() {
 }
 
 #[tokio::test]
+async fn every_protocol_and_search_is_understood() {
+    let (asks, _receiver) = unbounded_channel();
+    let rules = rules(None).unwrap();
+    for protocol in ["anthropic", "open_ai", "text"] {
+        let mut player = llm(Some("CARGO_PKG_NAME"));
+        player["protocol"] = json!(protocol);
+        let config = config(player, json!({ "kind": "human" }));
+        assert!(config.white.seat(&rules, &asks).await.is_ok());
+    }
+    for search in ["milliseconds", "depth", "nodes"] {
+        let engine = json!({ "kind": "uci", "path": "x", "options": [], "search": { search: 5 } });
+        assert!(serde_json::from_value::<crate::config::SeatConfig>(seat(engine)).is_ok());
+    }
+}
+
+#[tokio::test]
 async fn bad_configurations_explain_themselves() {
     let (asks, _receiver) = unbounded_channel();
     let rules = rules(None).unwrap();
@@ -48,6 +64,29 @@ async fn bad_configurations_explain_themselves() {
     let error = config.black.seat(&rules, &asks).await.err().unwrap();
     assert!(error.starts_with("cannot run the engine: "));
     assert!(check_variant(Some("{}".into())).is_err());
+}
+
+#[tokio::test]
+async fn a_human_turn_never_overtakes_its_events() {
+    for _ in 0..64 {
+        let (event_sender, events) = tokio::sync::broadcast::channel(4);
+        let (ask_sender, asks) = unbounded_channel();
+        let (sender, mut receiver) = unbounded_channel();
+        let sink: Sink = Box::new(move |message| sender.send(message).unwrap());
+        let color = Color::White;
+        let event = Event::TurnStarted { color, ply: 0 };
+        let ask = Message::YourTurn {
+            color,
+            legal: Vec::new(),
+        };
+        event_sender.send(event.clone()).unwrap();
+        ask_sender.send(ask.clone()).unwrap();
+        let running = tokio::spawn(async move { forward(events, asks, &sink).await });
+        assert_eq!(receiver.recv().await, Some(Message::Event { event }));
+        assert_eq!(receiver.recv().await, Some(ask));
+        drop(event_sender);
+        running.await.unwrap();
+    }
 }
 
 #[tokio::test]

@@ -35,9 +35,9 @@ function showKinds() {
 export async function showVariant(): Promise<void> {
   variantFile.hidden = variant.value === "standard";
   const file = fileInput.files?.[0];
-  const wanted = variant.value === "file" && file ? await file.text() : null;
   error.textContent = "";
   try {
+    const wanted = variant.value === "file" && file ? await file.text() : null;
     const checked = await checkVariant(wanted);
     variantJson = wanted;
     describe(checked);
