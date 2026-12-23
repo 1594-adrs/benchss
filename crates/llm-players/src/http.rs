@@ -4,6 +4,7 @@ use benchss_arena::PlayerError;
 use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::{Client, StatusCode, Url};
 use serde_json::Value;
+use tokio::time::{Instant, timeout_at};
 
 use crate::{LlmError, Protocol};
 
@@ -17,6 +18,14 @@ pub(crate) struct Http {
     client: Client,
     url: Url,
     key: Option<String>,
+}
+
+struct Failure {
+    error: PlayerError,
+    /// Whether another attempt may work.
+    transient: bool,
+    /// How long the server asks to wait before it.
+    wait: Option<Duration>,
 }
 
 impl Http {
@@ -53,38 +62,65 @@ impl Http {
         Ok(Http { client, url, key })
     }
 
-    pub(crate) async fn post(&self, body: &Value) -> Result<Value, PlayerError> {
+    /// Posts until the server replies, with `RETRIES` more attempts if it fails. A `deadline` that
+    /// passes meanwhile returns the server's failure, so that it is not taken for a slow model.
+    pub(crate) async fn post(
+        &self,
+        body: &Value,
+        deadline: Option<Instant>,
+    ) -> Result<Value, PlayerError> {
+        let failure = match self.attempt(body).await {
+            Err(failure) if failure.transient => failure,
+            done => return done.map_err(|failure| failure.error),
+        };
+        let retries = self.retry(body, failure.wait);
+        match deadline {
+            Some(deadline) => timeout_at(deadline, retries)
+                .await
+                .unwrap_or(Err(failure.error)),
+            None => retries.await,
+        }
+    }
+
+    async fn retry(&self, body: &Value, mut wait: Option<Duration>) -> Result<Value, PlayerError> {
         let mut attempt = 0;
         loop {
-            let mut wait = Duration::from_secs(1 << attempt);
-            let error = match self.client.post(self.url.clone()).json(body).send().await {
-                Ok(response) if response.status().is_success() => match response.bytes().await {
-                    Ok(bytes) => {
-                        return serde_json::from_slice(&bytes)
-                            .map_err(|error| self.error(&format!("unreadable reply: {error}")));
-                    }
-                    Err(error) => self.error(&format!("the reply was cut off: {error}")),
-                },
-                Ok(response) => {
-                    let status = response.status();
-                    if let Some(seconds) = retry_after(response.headers()) {
-                        wait = Duration::from_secs(seconds).min(MAX_WAIT);
-                    }
-                    let text = response.text().await.unwrap_or_default();
-                    let error = self.error(&format!("{status}: {}", server_message(&text)));
-                    if !is_transient(status) {
-                        return Err(error);
-                    }
-                    error
-                }
-                Err(error) => self.error(&format!("no reply from the server: {error}")),
-            };
-            if attempt == RETRIES {
-                return Err(error);
-            }
-            tokio::time::sleep(wait).await;
+            tokio::time::sleep(wait.unwrap_or(Duration::from_secs(1 << attempt))).await;
             attempt += 1;
+            match self.attempt(body).await {
+                Err(failure) if failure.transient && attempt < RETRIES => wait = failure.wait,
+                done => return done.map_err(|failure| failure.error),
+            }
         }
+    }
+
+    async fn attempt(&self, body: &Value) -> Result<Value, Failure> {
+        let transient = |text: String| Failure {
+            error: self.error(&text),
+            transient: true,
+            wait: None,
+        };
+        let sent = self.client.post(self.url.clone()).json(body).send().await;
+        let response =
+            sent.map_err(|error| transient(format!("no reply from the server: {error}")))?;
+        let status = response.status();
+        if status.is_success() {
+            let bytes = response.bytes().await;
+            let bytes =
+                bytes.map_err(|error| transient(format!("the reply was cut off: {error}")))?;
+            return serde_json::from_slice(&bytes).map_err(|error| Failure {
+                error: self.error(&format!("unreadable reply: {error}")),
+                transient: false,
+                wait: None,
+            });
+        }
+        let wait = retry_after(response.headers());
+        let text = response.text().await.unwrap_or_default();
+        Err(Failure {
+            error: self.error(&format!("{status}: {}", server_message(&text))),
+            transient: is_transient(status),
+            wait: wait.map(|seconds| Duration::from_secs(seconds).min(MAX_WAIT)),
+        })
     }
 
     fn error(&self, text: &str) -> PlayerError {

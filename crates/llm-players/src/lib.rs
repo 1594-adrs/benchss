@@ -9,15 +9,19 @@ mod protocol;
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use benchss_arena::{Player, PlayerError, Turn, intro, turn_prompt};
 use benchss_rules::RuleSet;
 use serde_json::Value;
+use tokio::time::Instant;
 
 use crate::http::Http;
 
 const NUDGE: &str = "Call move to finish your turn.";
 const MAX_SILENT_REPLIES: u32 = 3;
+/// How long before the turn runs out a retry gives up, so that its error arrives first.
+const DEADLINE_MARGIN: Duration = Duration::from_millis(100);
 
 /// How to talk to the model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +117,10 @@ impl LlmPlayer {
     }
 
     async fn converse(&mut self, turn: &mut Turn<'_>) -> Result<(), PlayerError> {
+        let deadline = turn
+            .limits()
+            .turn_time
+            .map(|time| Instant::now() + time.saturating_sub(DEADLINE_MARGIN));
         let intro = intro(&self.rules, turn.color(), turn.limits());
         self.protocol
             .push_user(&mut self.messages, &turn_prompt(turn));
@@ -121,7 +129,7 @@ impl LlmPlayer {
             let body =
                 self.protocol
                     .request(&self.model, self.effort.as_deref(), &intro, &self.messages);
-            let response = self.http.post(&body).await?;
+            let response = self.http.post(&body, deadline).await?;
             let reply = self
                 .protocol
                 .reply(&response)

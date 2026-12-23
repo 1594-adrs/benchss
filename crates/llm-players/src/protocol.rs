@@ -150,17 +150,26 @@ fn push_blocks(messages: &mut Vec<Value>, blocks: Vec<Value>) {
     }
 }
 
+fn no_message(response: &Value) -> PlayerError {
+    let reason = response["error"]["message"].as_str();
+    PlayerError::technical(reason.unwrap_or("the server sent no message"))
+}
+
 fn anthropic_reply(response: &Value) -> Result<Reply, PlayerError> {
-    let stop = text(&response["stop_reason"]);
-    let runs_tools = match stop.as_str() {
+    let (Some(stop), Some(blocks)) = (
+        response["stop_reason"].as_str(),
+        response["content"].as_array(),
+    ) else {
+        return Err(no_message(response));
+    };
+    let runs_tools = match stop {
         "tool_use" => true,
         "end_turn" => false,
         _ => return Err(PlayerError::new(format!("the model stopped: {stop}"))),
     };
-    let blocks = response["content"].as_array().cloned().unwrap_or_default();
     let mut said = Vec::new();
     let mut calls = Vec::new();
-    for block in &blocks {
+    for block in blocks {
         match block["type"].as_str() {
             Some("thinking") => said.push(text(&block["thinking"])),
             Some("text") => said.push(text(&block["text"])),
@@ -183,9 +192,7 @@ fn anthropic_reply(response: &Value) -> Result<Reply, PlayerError> {
 fn chat_message(response: &Value) -> Result<(Value, Vec<String>), PlayerError> {
     let choice = &response["choices"][0];
     let Some(received) = choice["message"].as_object() else {
-        let reason = response["error"]["message"].as_str();
-        let reason = reason.unwrap_or("the server sent no message");
-        return Err(PlayerError::technical(reason));
+        return Err(no_message(response));
     };
     if let Some(stop @ ("length" | "content_filter")) = choice["finish_reason"].as_str() {
         return Err(PlayerError::new(format!("the model stopped: {stop}")));

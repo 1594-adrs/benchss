@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use benchss_arena::{
     Event, ForfeitReason, Limits, Match, MatchRecord, MatchResult, Player, PlayerError, Seat, Turn,
@@ -96,10 +96,14 @@ fn config(protocol: Protocol, url: &str) -> LlmConfig {
 }
 
 async fn play(config: LlmConfig, black: &[&'static str]) -> MatchRecord {
+    play_with(config, black, Limits::default()).await
+}
+
+async fn play_with(config: LlmConfig, black: &[&'static str], limits: Limits) -> MatchRecord {
     let rules = RuleSet::standard();
     let white = Seat {
         player: Box::new(LlmPlayer::new(config, rules.clone()).unwrap()),
-        limits: Limits::default(),
+        limits,
     };
     let black = Seat {
         player: Box::new(Black(black.iter().copied().collect())),
@@ -497,6 +501,16 @@ async fn abnormal_stops_are_errors() {
             "the model stopped: length",
         ),
         (
+            Protocol::Anthropic,
+            (200, "", json!({})),
+            "the server sent no message",
+        ),
+        (
+            Protocol::Anthropic,
+            (200, "", json!({ "error": { "message": "overloaded" } })),
+            "overloaded",
+        ),
+        (
             Protocol::OpenAi,
             (200, "", json!({})),
             "the server sent no message",
@@ -562,6 +576,18 @@ async fn busy_servers_are_retried() {
     let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
     assert_eq!(error(&record), "429 Too Many Requests: busy");
     assert_eq!(server.requests.lock().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_while_retrying_is_the_servers_failure() {
+    let limits = Limits {
+        turn_time: Some(Duration::from_millis(600)),
+        ..Limits::default()
+    };
+    let busy = (429, "retry-after: 60\r\n", json!({ "error": "busy" }));
+    let server = serve(vec![busy]).await;
+    let record = play_with(config(Protocol::Anthropic, &server.url), &[], limits).await;
+    assert_eq!(error(&record), "429 Too Many Requests: busy");
 }
 
 #[test]
