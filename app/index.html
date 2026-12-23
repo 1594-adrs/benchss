@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Benchss</title>
+    <link rel="stylesheet" href="/src/style.css">
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <main>
+      <section class="table" aria-label="Board">
+        <div class="player" id="far"></div>
+        <div id="board" role="group" aria-label="Chessboard"></div>
+        <div class="player" id="near"></div>
+        <div class="under">
+          <button type="button" id="flip">Flip board</button>
+          <dl id="pieces"></dl>
+        </div>
+      </section>
+
+      <form id="setup" class="side">
+        <h1>New match</h1>
+        <div class="variant">
+          <label>Rules
+            <select id="variant">
+              <option value="standard">Standard chess</option>
+              <option value="file">Variant from a file</option>
+            </select>
+          </label>
+          <label id="variant-file" hidden>Variant file (JSON) <input type="file" accept=".json,application/json"></label>
+        </div>
+        <fieldset class="seat" data-seat="white">
+          <legend>White</legend>
+          <label>Player
+            <select name="white.kind">
+              <option value="human">Human</option>
+              <option value="uci">Chess engine (UCI)</option>
+              <option value="llm">Language model (API)</option>
+              <option value="claude_code">Claude Code</option>
+            </select>
+          </label>
+          <fieldset data-kind="uci">
+            <label>Engine file <input name="white.path" required placeholder="C:\engines\stockfish.exe" spellcheck="false"></label>
+            <div class="pair">
+              <label>Search by
+                <select name="white.search">
+                  <option value="milliseconds">Time (ms)</option>
+                  <option value="depth">Depth</option>
+                  <option value="nodes">Nodes</option>
+                </select>
+              </label>
+              <label>Amount <input name="white.amount" type="number" min="1" required value="1000"></label>
+            </div>
+            <label>Engine options, one per line <textarea name="white.options" rows="2" placeholder="Skill Level = 5" spellcheck="false"></textarea></label>
+          </fieldset>
+          <fieldset data-kind="llm">
+            <label>API
+              <select name="white.protocol">
+                <option value="anthropic">Anthropic</option>
+                <option value="open_ai">OpenAI-compatible</option>
+                <option value="text">OpenAI-compatible, model without tools</option>
+              </select>
+            </label>
+            <label>Address <input name="white.base_url" type="url" required value="https://api.anthropic.com" spellcheck="false"></label>
+            <label>Model <input name="white.model" required value="claude-opus-5-6" spellcheck="false"></label>
+            <label>Environment variable with the key <input name="white.key_variable" value="ANTHROPIC_API_KEY" placeholder="None" spellcheck="false" autocomplete="off"></label>
+            <label class="check"><input name="white.keep_history" type="checkbox" checked> Keep one conversation for the whole match</label>
+          </fieldset>
+          <fieldset data-kind="claude_code">
+            <label>Model <input name="white.claude_model" placeholder="Claude Code default" spellcheck="false"></label>
+          </fieldset>
+          <fieldset data-kind="llm claude_code">
+            <label>Effort
+              <select name="white.effort">
+                <option value="">Default</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Extra high</option>
+                <option value="max">Maximum</option>
+              </select>
+            </label>
+            <div class="pair">
+              <label>Tool calls per turn <input name="white.tool_calls" type="number" min="1" required value="30"></label>
+              <label>Previews per turn <input name="white.simulations" type="number" min="0" required value="10"></label>
+            </div>
+          </fieldset>
+          <fieldset data-kind="uci llm claude_code">
+            <label>Seconds per turn <input name="white.turn_seconds" type="number" min="1" value="120" placeholder="No limit"></label>
+          </fieldset>
+        </fieldset>
+        <fieldset class="seat" data-seat="black">
+          <legend>Black</legend>
+          <label>Player
+            <select name="black.kind">
+              <option value="human">Human</option>
+              <option value="uci">Chess engine (UCI)</option>
+              <option value="llm">Language model (API)</option>
+              <option value="claude_code">Claude Code</option>
+            </select>
+          </label>
+          <fieldset data-kind="uci">
+            <label>Engine file <input name="black.path" required placeholder="C:\engines\stockfish.exe" spellcheck="false"></label>
+            <div class="pair">
+              <label>Search by
+                <select name="black.search">
+                  <option value="milliseconds">Time (ms)</option>
+                  <option value="depth">Depth</option>
+                  <option value="nodes">Nodes</option>
+                </select>
+              </label>
+              <label>Amount <input name="black.amount" type="number" min="1" required value="1000"></label>
+            </div>
+            <label>Engine options, one per line <textarea name="black.options" rows="2" placeholder="Skill Level = 5" spellcheck="false"></textarea></label>
+          </fieldset>
+          <fieldset data-kind="llm">
+            <label>API
+              <select name="black.protocol">
+                <option value="anthropic">Anthropic</option>
+                <option value="open_ai">OpenAI-compatible</option>
+                <option value="text">OpenAI-compatible, model without tools</option>
+              </select>
+            </label>
+            <label>Address <input name="black.base_url" type="url" required value="https://api.anthropic.com" spellcheck="false"></label>
+            <label>Model <input name="black.model" required value="claude-opus-5-6" spellcheck="false"></label>
+            <label>Environment variable with the key <input name="black.key_variable" value="ANTHROPIC_API_KEY" placeholder="None" spellcheck="false" autocomplete="off"></label>
+            <label class="check"><input name="black.keep_history" type="checkbox" checked> Keep one conversation for the whole match</label>
+          </fieldset>
+          <fieldset data-kind="claude_code">
+            <label>Model <input name="black.claude_model" placeholder="Claude Code default" spellcheck="false"></label>
+          </fieldset>
+          <fieldset data-kind="llm claude_code">
+            <label>Effort
+              <select name="black.effort">
+                <option value="">Default</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Extra high</option>
+                <option value="max">Maximum</option>
+              </select>
+            </label>
+            <div class="pair">
+              <label>Tool calls per turn <input name="black.tool_calls" type="number" min="1" required value="30"></label>
+              <label>Previews per turn <input name="black.simulations" type="number" min="0" required value="10"></label>
+            </div>
+          </fieldset>
+          <fieldset data-kind="uci llm claude_code">
+            <label>Seconds per turn <input name="black.turn_seconds" type="number" min="1" value="120" placeholder="No limit"></label>
+          </fieldset>
+        </fieldset>
+        <p id="setup-error" class="error" role="alert"></p>
+        <button class="primary" id="start">Start match</button>
+      </form>
+
+      <section id="match" class="side" hidden aria-label="Match">
+        <header>
+          <p id="status" role="status"></p>
+          <p id="saved"></p>
+          <div class="actions">
+            <button type="button" id="resign">Resign</button>
+            <button type="button" id="stop">Stop match</button>
+            <button type="button" id="again" class="primary">New match</button>
+          </div>
+        </header>
+        <ol id="sheet" aria-label="Score sheet"></ol>
+      </section>
+    </main>
+
+    <dialog id="promotion" aria-labelledby="promotion-title">
+      <form method="dialog">
+        <h2 id="promotion-title">Promote to</h2>
+        <div class="choices"></div>
+        <button value="">Cancel</button>
+      </form>
+    </dialog>
+  </body>
+</html>

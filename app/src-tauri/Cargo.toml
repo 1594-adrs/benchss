@@ -1,0 +1,21 @@
+[package]
+name = "benchss-app"
+version = "0.1.0"
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+benchss-arena = { path = "../../crates/arena" }
+benchss-harness-players = { path = "../../crates/harness-players" }
+benchss-llm-players = { path = "../../crates/llm-players" }
+benchss-rules = { path = "../../crates/rules" }
+benchss-uci-players = { path = "../../crates/uci-players" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tauri = { version = "2.13", features = [] }
+tokio = { version = "1.54.1", features = ["macros", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
