@@ -62,6 +62,8 @@ impl ClaudeCodePlayer {
             .args(["--no-session-persistence", "--system-prompt", intro])
             .current_dir(std::env::temp_dir())
             .env_remove("CLAUDECODE")
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_AUTH_TOKEN")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -153,6 +155,27 @@ fn read_output(line: &str, turn: &mut Turn<'_>, failure: &mut Option<String>) {
         let text = block["text"].as_str().or(block["thinking"].as_str());
         if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
             turn.say(text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn api_keys_do_not_replace_the_users_sign_in() {
+        let config = ClaudeCodeConfig {
+            path: "claude".into(),
+            model: None,
+            effort: None,
+        };
+        let player = ClaudeCodePlayer::new(config, RuleSet::standard());
+        let command = player.command("", &Server::start().await.unwrap());
+        for name in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] {
+            let removed =
+                |(key, value): (&std::ffi::OsStr, Option<_>)| key == name && value.is_none();
+            assert!(command.as_std().get_envs().any(removed), "{name}");
         }
     }
 }

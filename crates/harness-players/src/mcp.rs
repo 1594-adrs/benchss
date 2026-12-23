@@ -1,6 +1,7 @@
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::net::Ipv4Addr;
+use std::time::Duration;
 
 use benchss_arena::{Turn, tool_defs};
 use serde_json::{Value, json};
@@ -8,7 +9,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
+use tokio::time::timeout;
 
+const READ_TIME: Duration = Duration::from_secs(10);
 const MAX_HEAD: u64 = 64 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
 const NOT_FOUND: i32 = -32601;
@@ -122,7 +125,7 @@ async fn accept(listener: TcpListener, secret: String, sender: mpsc::Sender<Requ
 /// Answers the single request of a connection and closes it.
 async fn serve(stream: TcpStream, secret: &str, sender: &mpsc::Sender<Request>) -> io::Result<()> {
     let mut stream = BufReader::new(stream);
-    let (status, body) = match read_request(&mut stream, secret).await? {
+    let (status, body) = match timeout(READ_TIME, read_request(&mut stream, secret)).await?? {
         Err(status) => (status, None),
         Ok(message) => {
             let (reply, answer) = oneshot::channel();
