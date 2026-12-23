@@ -5,7 +5,11 @@
 #![warn(missing_docs)]
 
 mod event;
+mod game_loop;
+mod player;
 mod tools;
 
 pub use event::{Event, ForfeitReason, MatchRecord, MatchResult};
+pub use game_loop::{Match, Seat, Stopper};
+pub use player::{Player, PlayerError};
 pub use tools::{Limits, ToolDef, Turn, TurnError, board_text, intro, tool_defs, turn_prompt};

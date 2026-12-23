@@ -131,7 +131,6 @@ pub(crate) struct Recorder {
 }
 
 impl Recorder {
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn new(capacity: usize) -> Recorder {
         Recorder {
             sender: broadcast::Sender::new(capacity),

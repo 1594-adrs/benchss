@@ -1,0 +1,498 @@
+use std::collections::{HashSet, VecDeque};
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use benchss_arena::{
+    Event, ForfeitReason, Limits, Match, MatchRecord, MatchResult, Player, PlayerError, Seat,
+    Stopper, Turn, TurnError,
+};
+use benchss_rules::{Color, Game, Position, RuleSet};
+use serde_json::{Value, json};
+
+type TurnFuture<'a> = Pin<Box<dyn Future<Output = Result<(), PlayerError>> + Send + 'a>>;
+
+enum Act {
+    Call(&'static str, Value),
+    Play(&'static str),
+    Say(&'static str),
+    Stop(Arc<OnceLock<Stopper>>),
+    Wait,
+    Fail(&'static str),
+}
+
+struct Script {
+    name: &'static str,
+    turns: VecDeque<Vec<Act>>,
+}
+
+impl Player for Script {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn take_turn<'a>(&'a mut self, turn: &'a mut Turn<'_>) -> TurnFuture<'a> {
+        let acts = self.turns.pop_front().expect("unexpected turn");
+        Box::pin(async move {
+            for act in acts {
+                match act {
+                    Act::Call(name, args) => {
+                        turn.call(name, &args);
+                    }
+                    Act::Play(mv) => turn.play(mv.parse().unwrap()).unwrap(),
+                    Act::Say(text) => turn.say(text),
+                    Act::Stop(stopper) => stopper.get().unwrap().stop(),
+                    Act::Wait => std::future::pending().await,
+                    Act::Fail(message) => return Err(PlayerError(message.into())),
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+const UNTIMED: Limits = Limits {
+    simulations: 10,
+    tool_calls: 30,
+    turn_time: None,
+};
+
+fn seat(name: &'static str, limits: Limits, turns: Vec<Vec<Act>>) -> Seat {
+    Seat {
+        player: Box::new(Script {
+            name,
+            turns: turns.into(),
+        }),
+        limits,
+    }
+}
+
+fn standard(white: Vec<Vec<Act>>, black: Vec<Vec<Act>>) -> Match {
+    Match::new(
+        RuleSet::standard().start(),
+        seat("w", UNTIMED, white),
+        seat("b", UNTIMED, black),
+    )
+}
+
+fn call_move(mv: &str) -> Act {
+    Act::Call("move", json!({ "move": mv }))
+}
+
+fn moved(record: &MatchRecord) -> Vec<&str> {
+    record
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Moved { mv, .. } => Some(mv.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn forfeit(loser: Color, reason: ForfeitReason) -> MatchResult {
+    MatchResult::Forfeit { loser, reason }
+}
+
+async fn first_turn(limits: Limits, acts: Vec<Act>) -> MatchRecord {
+    let white = seat("w", limits, vec![acts]);
+    let black = seat("b", UNTIMED, vec![vec![]]);
+    Match::new(RuleSet::standard().start(), white, black)
+        .run()
+        .await
+}
+
+#[test]
+fn run_future_is_send_and_static() {
+    fn assert_send_static<T: Send + 'static>(_: &T) {}
+    fn assert_send<T: Send>() {}
+    assert_send_static(&standard(vec![], vec![]).run());
+    assert_send::<Turn<'static>>();
+}
+
+#[tokio::test]
+async fn scholars_mate_by_both_paths() {
+    let paths: [fn(&'static str) -> Act; 2] = [call_move, Act::Play];
+    for act in paths {
+        let turns = |moves: &[&'static str]| moves.iter().map(|&mv| vec![act(mv)]).collect();
+        let record = standard(
+            turns(&["e2e4", "f1c4", "d1h5", "h5f7"]),
+            turns(&["e7e5", "b8c6", "g8f6"]),
+        )
+        .run()
+        .await;
+        assert_eq!(
+            moved(&record),
+            ["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"]
+        );
+        assert_eq!(
+            record.result(),
+            Some(&MatchResult::Rules {
+                outcome: "checkmate".into(),
+                winner: Some(Color::White),
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn events_are_exact_and_reach_subscribers() {
+    let game = standard(
+        vec![
+            vec![call_move("e2e5"), Act::Say("hmm"), call_move("e2e4")],
+            vec![Act::Play("g1f3")],
+        ],
+        vec![vec![Act::Play("e7e5")], vec![]],
+    );
+    let mut receiver = game.events();
+    let record = game.run().await;
+    let called = |mv: &str, result: &str| Event::ToolCalled {
+        color: Color::White,
+        name: "move".into(),
+        args: json!({ "move": mv }).to_string(),
+        result: result.into(),
+    };
+    let moved = |color, mv: &str, fen: &str| Event::Moved {
+        color,
+        mv: mv.into(),
+        fen: fen.into(),
+    };
+    let turn = |color, ply| Event::TurnStarted { color, ply };
+    assert_eq!(
+        record.events,
+        [
+            Event::Started {
+                variant: RuleSet::standard().name().into(),
+                variant_json: RuleSet::standard().to_json(),
+                start_fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into(),
+                white: "w".into(),
+                black: "b".into(),
+            },
+            turn(Color::White, 0),
+            called("e2e5", "error: e2e5 is illegal. Call legal_moves."),
+            Event::Said {
+                color: Color::White,
+                text: "hmm".into(),
+            },
+            called("e2e4", "ok"),
+            moved(
+                Color::White,
+                "e2e4",
+                "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+            ),
+            turn(Color::Black, 1),
+            moved(
+                Color::Black,
+                "e7e5",
+                "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+            ),
+            turn(Color::White, 2),
+            moved(
+                Color::White,
+                "g1f3",
+                "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+            ),
+            turn(Color::Black, 3),
+            Event::Ended {
+                result: forfeit(Color::Black, ForfeitReason::NoMove),
+            },
+        ]
+    );
+    let mut received = Vec::new();
+    while let Ok(event) = receiver.recv().await {
+        received.push(event);
+    }
+    assert_eq!(received, record.events);
+    let json = serde_json::to_string(&record).unwrap();
+    assert_eq!(serde_json::from_str::<MatchRecord>(&json).unwrap(), record);
+}
+
+#[tokio::test]
+async fn stop_wins_over_a_move_made_in_the_same_turn() {
+    let stopper = Arc::new(OnceLock::new());
+    let game = standard(
+        vec![vec![Act::Play("e2e4"), Act::Stop(stopper.clone())]],
+        vec![],
+    );
+    stopper.set(game.stopper()).unwrap();
+    let record = game.run().await;
+    assert_eq!(moved(&record), ["e2e4"]);
+    assert_eq!(record.result(), Some(&MatchResult::Stopped));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_move_counts_even_if_the_player_keeps_waiting() {
+    let record = first_turn(Limits::default(), vec![Act::Play("e2e4"), Act::Wait]).await;
+    assert_eq!(moved(&record), ["e2e4"]);
+    assert_eq!(
+        record.result(),
+        Some(&forfeit(Color::Black, ForfeitReason::NoMove))
+    );
+}
+
+#[tokio::test]
+async fn an_error_after_moving_is_only_said() {
+    let record = first_turn(UNTIMED, vec![Act::Play("e2e4"), Act::Fail("late")]).await;
+    assert_eq!(moved(&record), ["e2e4"]);
+    assert!(record.events.contains(&Event::Said {
+        color: Color::White,
+        text: "late".into(),
+    }));
+    assert_eq!(
+        record.result(),
+        Some(&forfeit(Color::Black, ForfeitReason::NoMove))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn using_up_tool_calls_forfeits_even_with_a_later_error_or_timeout() {
+    let limits = Limits {
+        tool_calls: 2,
+        ..Limits::default()
+    };
+    for last in [Act::Say("done"), Act::Fail("late"), Act::Wait] {
+        let board = || Act::Call("board", Value::Null);
+        let record = first_turn(limits, vec![board(), board(), call_move("e2e4"), last]).await;
+        assert!(moved(&record).is_empty());
+        assert_eq!(
+            record.result(),
+            Some(&forfeit(Color::White, ForfeitReason::ToolCalls))
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_last_tool_call_can_be_the_move() {
+    let limits = Limits {
+        tool_calls: 2,
+        ..UNTIMED
+    };
+    let acts = vec![Act::Call("board", Value::Null), call_move("e2e4")];
+    let record = first_turn(limits, acts).await;
+    assert_eq!(moved(&record), ["e2e4"]);
+    assert_eq!(record.result().unwrap().winner(), Some(Color::White));
+}
+
+#[tokio::test(start_paused = true)]
+async fn turn_time_forfeits() {
+    let real = Instant::now();
+    let virtual_start = tokio::time::Instant::now();
+    let record = first_turn(Limits::default(), vec![Act::Wait]).await;
+    assert_eq!(
+        record.result(),
+        Some(&forfeit(Color::White, ForfeitReason::Timeout))
+    );
+    let waited = virtual_start.elapsed();
+    assert!(waited >= Duration::from_secs(120) && waited < Duration::from_secs(121));
+    assert!(real.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn a_player_error_forfeits_with_its_message() {
+    let record = first_turn(UNTIMED, vec![Act::Fail("no network")]).await;
+    assert_eq!(
+        record.result(),
+        Some(&forfeit(
+            Color::White,
+            ForfeitReason::PlayerError("no network".into())
+        ))
+    );
+}
+
+#[tokio::test]
+async fn returning_without_a_move_forfeits() {
+    let record = first_turn(UNTIMED, vec![]).await;
+    assert_eq!(
+        record.result(),
+        Some(&forfeit(Color::White, ForfeitReason::NoMove))
+    );
+    assert_eq!(record.result().unwrap().winner(), Some(Color::Black));
+}
+
+#[tokio::test]
+async fn stop_ends_a_match_whose_player_waits_forever() {
+    let game = standard(vec![vec![Act::Say("thinking"), Act::Wait]], vec![]);
+    let stopper = game.stopper();
+    let mut receiver = game.events();
+    let running = tokio::spawn(game.run());
+    while !matches!(receiver.recv().await.unwrap(), Event::Said { .. }) {}
+    stopper.stop();
+    let record = running.await.unwrap();
+    assert_eq!(record.result(), Some(&MatchResult::Stopped));
+    assert_eq!(record.events.len(), 4);
+    stopper.stop();
+}
+
+#[tokio::test]
+async fn stop_before_run_gives_no_turn() {
+    let game = standard(vec![], vec![]);
+    game.stopper().stop();
+    let record = game.run().await;
+    assert!(matches!(
+        record.events.as_slice(),
+        [
+            Event::Started { .. },
+            Event::Ended {
+                result: MatchResult::Stopped
+            }
+        ]
+    ));
+}
+
+#[tokio::test]
+async fn a_finished_start_position_gives_no_turn() {
+    let rules = RuleSet::standard();
+    let start = Position::from_fen(&rules, "7k/5Q2/8/6K1/8/8/8/8 b - - 0 1").unwrap();
+    let game = Match::new(
+        start,
+        seat("w", UNTIMED, vec![]),
+        seat("b", UNTIMED, vec![]),
+    );
+    let record = game.run().await;
+    assert_eq!(record.events.len(), 2);
+    assert!(matches!(record.events[0], Event::Started { .. }));
+    assert_eq!(
+        record.result(),
+        Some(&MatchResult::Rules {
+            outcome: "stalemate".into(),
+            winner: None,
+        })
+    );
+}
+
+#[tokio::test]
+async fn each_player_has_its_own_limits() {
+    let limits = |simulations| Limits {
+        simulations,
+        ..UNTIMED
+    };
+    let acts = |mv: &'static str, simulations: usize| {
+        let mut acts: Vec<Act> = (0..simulations)
+            .map(|_| Act::Call("simulate", json!({ "moves": mv })))
+            .collect();
+        acts.push(Act::Play(mv));
+        acts
+    };
+    let record = Match::new(
+        RuleSet::standard().start(),
+        seat("w", limits(1), vec![acts("e2e4", 2), vec![]]),
+        seat("b", limits(3), vec![acts("e7e5", 4)]),
+    )
+    .run()
+    .await;
+    let refused = |side: Color| -> Vec<bool> {
+        record
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::ToolCalled { color, result, .. } if *color == side => {
+                    Some(result == "error: no simulations left this turn. Call move.")
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(refused(Color::White), [false, true]);
+    assert_eq!(refused(Color::Black), [false, false, false, true]);
+}
+
+const VARIANT: &str = r#"{
+  "name": "random-match",
+  "pieces": [
+    { "letter": "a", "name": "Archbishop", "betza": "BN" },
+    { "letter": "c", "name": "Cannon", "betza": "mRcpR" },
+    { "letter": "h", "name": "Horse", "betza": "nN" },
+    { "letter": "g", "name": "Grasshopper", "betza": "gRgB" }
+  ],
+  "start_fen": "rhcgkabr/pppppppp/8/8/8/8/PPPPPPPP/RHCGKABR w KQkq - 0 1",
+  "promotion": ["q", "a", "c", "h", "g"]
+}"#;
+
+struct RandomPlayer(u64);
+
+impl RandomPlayer {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+impl Player for RandomPlayer {
+    fn name(&self) -> &str {
+        "random"
+    }
+
+    fn take_turn<'a>(&'a mut self, turn: &'a mut Turn<'_>) -> TurnFuture<'a> {
+        Box::pin(async move {
+            let moves = turn.game().position().legal_moves();
+            for _ in 0..self.below(4) {
+                let preview = moves[self.below(moves.len())].to_string();
+                let (name, args) = match self.below(6) {
+                    0 => ("board", Value::Null),
+                    1 => ("legal_moves", json!({ "from": &preview[..2] })),
+                    2 => ("simulate", json!({ "moves": preview })),
+                    3 => ("simulate", json!({ "moves": "a1a1 ?" })),
+                    4 => ("move", json!({ "move": "a1a1" })),
+                    _ => ("resign", json!({})),
+                };
+                turn.call(name, &args);
+            }
+            let mv = moves[self.below(moves.len())];
+            if self.below(2) == 0 {
+                turn.call("move", &json!({ "move": mv.to_string() }));
+            } else {
+                turn.play(mv)
+                    .map_err(|error: TurnError| PlayerError(error.to_string()))?;
+            }
+            Ok(())
+        })
+    }
+}
+
+async fn play_and_replay(rules: Arc<RuleSet>, seed: u64) -> String {
+    let random = |seed| Seat {
+        player: Box::new(RandomPlayer(seed)),
+        limits: Limits::default(),
+    };
+    let game = Match::new(rules.start(), random(seed), random(seed ^ 0xD1B5_4A32));
+    let json = serde_json::to_string(&game.run().await).unwrap();
+    let record: MatchRecord = serde_json::from_str(&json).unwrap();
+    let Some(MatchResult::Rules { outcome, .. }) = record.result() else {
+        panic!("seed {seed}: {:?}", record.result());
+    };
+    let Event::Started {
+        variant_json,
+        start_fen,
+        ..
+    } = &record.events[0]
+    else {
+        panic!("seed {seed}: no Started");
+    };
+    let rebuilt = RuleSet::from_json(variant_json).unwrap();
+    let mut replay = Game::new(Position::from_fen(&rebuilt, start_fen).unwrap());
+    let mut last_fen = None;
+    for event in &record.events {
+        if let Event::Moved { mv, fen, .. } = event {
+            replay.play(mv.parse().unwrap()).unwrap();
+            last_fen = Some(fen);
+        }
+    }
+    assert_eq!(Some(&replay.position().to_fen()), last_fen, "seed {seed}");
+    outcome.clone()
+}
+
+#[tokio::test]
+async fn random_matches_end_by_rules_and_replay() {
+    let started = Instant::now();
+    let mut outcomes = HashSet::new();
+    for rules in [RuleSet::standard(), RuleSet::from_json(VARIANT).unwrap()] {
+        for seed in 1..=100u64 {
+            let seed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            outcomes.insert(play_and_replay(rules.clone(), seed).await);
+        }
+    }
+    eprintln!("200 matches in {:?}: {outcomes:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(60));
+}

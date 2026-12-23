@@ -215,7 +215,6 @@ pub struct Turn<'a> {
 }
 
 impl<'a> Turn<'a> {
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn new(game: &'a mut Game, limits: Limits, recorder: &'a mut Recorder) -> Turn<'a> {
         let color = game.position().side_to_move();
         Turn {
@@ -229,7 +228,6 @@ impl<'a> Turn<'a> {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn out_of_calls(&self) -> bool {
         !self.moved && self.calls >= self.limits.tool_calls
     }
