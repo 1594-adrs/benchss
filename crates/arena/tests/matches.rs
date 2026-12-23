@@ -220,6 +220,16 @@ async fn stop_wins_over_a_move_made_in_the_same_turn() {
     assert_eq!(record.result(), Some(&MatchResult::Stopped));
 }
 
+#[tokio::test]
+async fn stop_wins_over_any_forfeit() {
+    for last in [Act::Say("done"), Act::Fail("late")] {
+        let stopper = Arc::new(OnceLock::new());
+        let game = standard(vec![vec![Act::Stop(stopper.clone()), last]], vec![]);
+        stopper.set(game.stopper()).unwrap();
+        assert_eq!(game.run().await.result(), Some(&MatchResult::Stopped));
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_move_counts_even_if_the_player_keeps_waiting() {
     let record = first_turn(Limits::default(), vec![Act::Play("e2e4"), Act::Wait]).await;
@@ -494,5 +504,17 @@ async fn random_matches_end_by_rules_and_replay() {
         }
     }
     eprintln!("200 matches in {:?}: {outcomes:?}", started.elapsed());
+    assert_eq!(
+        outcomes,
+        [
+            "checkmate",
+            "stalemate",
+            "insufficient material",
+            "repetition",
+            "fifty moves"
+        ]
+        .map(String::from)
+        .into()
+    );
     assert!(started.elapsed() < Duration::from_secs(60));
 }

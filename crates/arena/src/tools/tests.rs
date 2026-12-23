@@ -215,6 +215,19 @@ fn error_move_not_a_move() {
 }
 
 #[test]
+fn echoed_text_is_cut_by_characters() {
+    assert_error(
+        "",
+        "move",
+        json!({ "move": "ñ♞".repeat(15) }),
+        &format!(
+            "error: \"{}\" is not a move. Use UCI like e2e4 or e7e8q.",
+            "ñ♞".repeat(10)
+        ),
+    );
+}
+
+#[test]
 fn error_move_illegal() {
     assert_error(
         "",
