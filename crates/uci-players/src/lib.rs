@@ -79,7 +79,8 @@ impl UciPlayer {
     }
 
     async fn handshake(config: UciConfig, rules: &RuleSet) -> Result<UciPlayer, UciError> {
-        let mut engine = Engine::spawn(&config.path)?;
+        let folder = needs_variant_file(rules).then(std::env::temp_dir);
+        let mut engine = Engine::spawn(&config.path, folder.as_deref())?;
         engine.send("uci").await?;
         let mut name = None;
         let mut offered = Vec::new();
@@ -104,15 +105,15 @@ impl UciPlayer {
                 .send(&format!("setoption name {option} value {value}"))
                 .await?;
         }
-        let ini = if needs_variant_file(rules) {
+        let ini = if let Some(folder) = &folder {
             if !offers("VariantPath") || !offers("UCI_Variant") {
                 return Err(UciError::VariantUnsupported);
             }
-            let ini = VariantFile::write(&std::env::temp_dir(), rules)?;
+            let ini = VariantFile::write(folder, rules)?;
             let variant = rules.fairy_variant();
-            let path = ini.0.display();
+            let file = ini.0.file_name().unwrap_or_default().display();
             engine
-                .send(&format!("setoption name VariantPath value {path}"))
+                .send(&format!("setoption name VariantPath value {file}"))
                 .await?;
             engine
                 .send(&format!("setoption name UCI_Variant value {variant}"))
@@ -206,8 +207,17 @@ struct Engine {
 }
 
 impl Engine {
-    fn spawn(path: &Path) -> Result<Engine, UciError> {
-        let mut command = Command::new(path);
+    /// Runs the engine, inside `folder` if given: engines cannot open paths with non-ASCII letters.
+    fn spawn(path: &Path, folder: Option<&Path>) -> Result<Engine, UciError> {
+        let is_bare_name = path.components().count() == 1;
+        let mut command = if is_bare_name {
+            Command::new(path)
+        } else {
+            Command::new(std::path::absolute(path).map_err(UciError::Spawn)?)
+        };
+        if let Some(folder) = folder {
+            command.current_dir(folder);
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
