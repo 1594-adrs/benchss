@@ -422,7 +422,7 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 }
 
 /// Replaces the file in one step, so that closing the app never leaves half of it.
-fn write(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
+pub(crate) fn write(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
     let temporary = path.with_extension("tmp");
     std::fs::write(&temporary, serde_json::to_vec(value)?)?;
     std::fs::rename(temporary, path)

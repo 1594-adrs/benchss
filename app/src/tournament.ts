@@ -295,7 +295,9 @@ async function run(command: string, args: Record<string, unknown>, failed: HTMLE
 async function open(id: string) {
   pastError.textContent = "";
   try {
-    report = await invoke<Report>("open_tournament", { id });
+    const opened = await invoke<Report>("open_tournament", { id });
+    if (!home.offsetParent) return;
+    report = opened;
     showReport();
   } catch (reason) {
     pastError.textContent = String(reason);
@@ -306,6 +308,7 @@ async function openMatch(n: number) {
   error.textContent = "";
   try {
     const { events } = await invoke<{ events: MatchEvent[] }>("tournament_match", { id: report?.id, n });
+    if (running || !view.offsetParent) return;
     const game = report?.games[n - 1];
     const names = game && { white: playerName(game.white), black: playerName(game.black) };
     const named = events.map((event) =>

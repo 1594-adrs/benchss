@@ -4,6 +4,7 @@ const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-open]")];
 const views = [...document.querySelectorAll<HTMLElement>("[data-view]")];
 const shows: Record<string, () => void> = {};
 let current = "";
+let locked = false;
 
 /** Sets what a section does each time it opens; it must fill the board and the names around it. */
 export function register(name: string, show: () => void) {
@@ -24,7 +25,12 @@ export function open(name: string) {
 
 /** Keeps the user in the current section while a match or a tournament runs. */
 export function lock(on: boolean) {
+  locked = on;
   for (const tab of tabs) tab.disabled = on && tab.dataset.open !== current;
 }
 
-for (const tab of tabs) tab.addEventListener("click", () => open(tab.dataset.open ?? ""));
+for (const tab of tabs) {
+  tab.addEventListener("click", () => {
+    if (!locked) open(tab.dataset.open ?? "");
+  });
+}

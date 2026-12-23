@@ -15,6 +15,7 @@ use crate::activity::Activity;
 use crate::config::{MatchConfig, SeatConfig, rules};
 use crate::human::HumanInput;
 use crate::library;
+use crate::tournament::write;
 
 const STANDARD_LETTERS: &str = "kqrbnp";
 
@@ -234,7 +235,7 @@ fn save(record: &MatchRecord, folder: &Path) -> std::io::Result<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     let path = folder.join(format!("{}.json", now.as_millis()));
-    std::fs::write(&path, serde_json::to_vec(record)?)?;
+    write(&path, record)?;
     Ok(path)
 }
 
