@@ -7,7 +7,7 @@ import { byId, make } from "./dom";
 import { showRecord } from "./library";
 import * as nav from "./nav";
 import { orient, showNames, startClock, stopClock } from "./players";
-import { describeResult } from "./result";
+import { describeResult, points } from "./result";
 import { type SeatForm, seatForm } from "./seat";
 import { showPieces, variantPicker } from "./variant";
 import "./tournament.css";
@@ -52,6 +52,7 @@ interface Listed {
 
 const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 12;
+const MAX_CROSS_RESULTS = 2;
 const home = byId("tournament-home");
 const view = byId("tournament-view");
 const form = byId<HTMLFormElement>("tournament-setup");
@@ -117,23 +118,16 @@ function renumber() {
 }
 
 function countMatches() {
-  const total = ((entrants.length * (entrants.length - 1)) / 2) * perPair.valueAsNumber;
+  const count = ((entrants.length * (entrants.length - 1)) / 2) * perPair.valueAsNumber;
   byId("tournament-total").textContent =
-    perPair.validity.valid ? `${entrants.length} players, ${matches(total)} in total.` : "";
+    perPair.validity.valid ? `${entrants.length} players, ${matches(count)} in total.` : "";
 }
 
 const matches = (count: number) => (count === 1 ? "1 match" : `${count} matches`);
 
-function points(value: number): string {
+function total(value: number): string {
   const whole = Math.floor(value);
   return value === whole ? String(whole) : `${whole || ""}½`;
-}
-
-function scoreline(result: MatchResult): string {
-  if (result === "Stopped") return "";
-  const winner = "Rules" in result ? result.Rules.winner
-    : result.Forfeit.loser === "White" ? "Black" : "White";
-  return winner === "White" ? "1–0" : winner === "Black" ? "0–1" : "½–½";
 }
 
 function duration(ms: number | null): string {
@@ -143,12 +137,68 @@ function duration(ms: number | null): string {
 
 const playerName = (index: number) => report?.players[index]?.name ?? "";
 
-function standing(row: Row): HTMLElement {
+/** What a player scored in a game; empty if it has no result. */
+function scored(game: Game, player: number): string {
+  return points(game.result)[game.white === player ? 0 : 1] ?? "";
+}
+
+function crossResult({ game, n }: { game: Game; n: number }, player: number): HTMLElement {
+  const mark = scored(game, player);
+  const forfeit = game.result && game.result !== "Stopped" && "Forfeit" in game.result;
+  const rival = playerName(game.white === player ? game.black : game.white);
+  const made = running ? make("span", "", mark) : button(mark, () => void openMatch(n), `${mark} against ${rival}, open match ${n}`);
+  made.classList.add("result");
+  made.classList.toggle("won", mark === "1");
+  made.classList.toggle("forfeit", !!forfeit);
+  made.title = game.result ? describeResult(game.result) : "";
+  return made;
+}
+
+/** The results of a player against each other one, in the order of the table. */
+function crossing(player: number): HTMLElement[] {
+  if (!report) return [];
+  const { games, table } = report;
+  return table.map(({ player: rival }) => {
+    const cell = make("td", "cross");
+    if (rival === player) {
+      cell.classList.add("self");
+      return cell;
+    }
+    const met = games.map((game, index) => ({ game, n: index + 1 })).filter(({ game }) =>
+      (game.white === player && game.black === rival) || (game.white === rival && game.black === player));
+    const done = met.filter(({ game }) => game.result);
+    if (met.length <= MAX_CROSS_RESULTS) {
+      cell.append(...done.map((each) => crossResult(each, player)));
+    } else if (done.length) {
+      const value = { "1": 1, "½": 0.5 } as Record<string, number>;
+      cell.textContent = total(done.reduce((sum, { game }) => sum + (value[scored(game, player)] ?? 0), 0));
+      cell.title = `of ${done.length} against ${playerName(rival)}`;
+    }
+    if (running && met.some(({ n }) => n === current)) cell.append(make("span", "live", "•"));
+    return cell;
+  });
+}
+
+function crossHeads(): HTMLElement[] {
+  return (report?.table ?? []).map(({ player }, index) => {
+    const head = make("th", "cross");
+    head.scope = "col";
+    const place = make("abbr", "", String(index + 1));
+    place.title = playerName(player);
+    head.append(place);
+    return head;
+  });
+}
+
+/** The place is the row's number, so it matches the numbered columns also between tied players. */
+function standing(row: Row, index: number): HTMLElement {
   const line = make("tr");
+  const now = running && report?.games[current - 1];
+  line.classList.toggle("playing", !!now && [now.white, now.black].includes(row.player));
   const name = make("th", "", playerName(row.player));
   name.scope = "row";
-  const { rank, played, wins, draws, losses, illegal_moves, forfeits } = row;
-  line.append(make("td", "", String(rank)), name, make("td", "points", points(row.points)));
+  const { played, wins, draws, losses, illegal_moves, forfeits } = row;
+  line.append(make("td", "", String(index + 1)), name, make("td", "points", total(row.points)), ...crossing(row.player));
   for (const value of [played, wins, draws, losses, illegal_moves, forfeits, duration(row.average_ms)]) {
     line.append(make("td", "", String(value)));
   }
@@ -162,7 +212,7 @@ function pairing(game: Game, n: number): HTMLElement {
   line.classList.add("pairing");
   const now = running && n === current;
   if (now) line.setAttribute("aria-current", "true");
-  const score = game.result ? scoreline(game.result) : now ? "now" : "–";
+  const score = game.result ? points(game.result).join("–") : now ? "now" : "–";
   line.append(
     make("span", "number", String(n)),
     make("span", "white", playerName(game.white)),
@@ -197,7 +247,11 @@ function render() {
   byId("stop-tournament").hidden = !running;
   continueButton.hidden = running || played === games.length;
   byId("close-tournament").hidden = running;
+  document.querySelectorAll(".standings thead .cross").forEach((head) => head.remove());
+  byId("points-head").after(...crossHeads());
   byId("standings").replaceChildren(...table.map(standing));
+  byId("tournament-progress").parentElement?.toggleAttribute("hidden", played === games.length);
+  byId("tournament-progress").style.width = `${(played / games.length) * 100}%`;
   const perRound = (players.length * (players.length - 1)) / 2;
   const rounds: HTMLElement[] = [];
   for (let start = 0; start < games.length; start += perRound) {

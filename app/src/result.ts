@@ -1,6 +1,14 @@
 import type { MatchResult } from "./api";
 import { other } from "./players";
 
+/** What White and Black scored; empty if the match has no result. */
+export function points(result: MatchResult | null): string[] {
+  if (!result || result === "Stopped") return [];
+  const winner = "Rules" in result ? result.Rules.winner : other(result.Forfeit.loser);
+  if (!winner) return ["½", "½"];
+  return winner === "White" ? ["1", "0"] : ["0", "1"];
+}
+
 export function describeResult(result: MatchResult): string {
   if (result === "Stopped") return "Match stopped.";
   if ("Rules" in result) {

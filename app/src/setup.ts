@@ -1,4 +1,5 @@
 import type { MatchConfig } from "./api";
+import { piece } from "./board";
 import { byId } from "./dom";
 import { seatForm } from "./seat";
 import { variantPicker } from "./variant";
@@ -51,7 +52,9 @@ export function showSetup(resume: boolean) {
 
 export function initSetup(start: (config: MatchConfig) => Promise<void>) {
   form.querySelector(".rules")?.replaceWith(variant.element);
-  form.querySelector(".seats")?.replaceWith(white.element, black.element);
+  form.querySelector(".seats")?.append(white.element, black.element);
+  white.element.querySelector("legend")?.prepend(piece("K"));
+  black.element.querySelector("legend")?.prepend(piece("k"));
   recall();
   white.refresh();
   black.refresh();

@@ -24,10 +24,13 @@ function render() {
     strip.className = `player ${color.toLowerCase()}${thinking ? " running" : ""}`;
     const time = make("span", "clock");
     if (thinking) {
-      time.textContent = clock(elapsed()) + (limit ? ` of ${clock(limit)}` : "");
+      time.textContent = clock(elapsed());
+      if (limit) time.append(make("small", "", ` of ${clock(limit)}`));
       time.classList.toggle("late", !!limit && elapsed() > limit * 0.8);
     }
-    strip.replaceChildren(make("span", "name", names[color]), time);
+    const side = make("span", "side-piece");
+    side.append(board.piece(color === "White" ? "K" : "k"));
+    strip.replaceChildren(side, make("span", "name", names[color]), time);
   }
 }
 

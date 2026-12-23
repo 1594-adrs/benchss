@@ -8,40 +8,51 @@
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
-    <nav aria-label="Sections">
-      <button type="button" data-open="play">Play</button>
-      <button type="button" data-open="library">Saved matches</button>
-      <button type="button" data-open="tournament">Tournament</button>
-      <button type="button" data-open="editor">Variants</button>
-    </nav>
+    <header id="top">
+      <p class="brand">Benchss</p>
+      <nav aria-label="Sections">
+        <button type="button" data-open="play">Play</button>
+        <button type="button" data-open="library">Saved matches</button>
+        <button type="button" data-open="tournament">Tournament</button>
+        <button type="button" data-open="editor">Variants</button>
+      </nav>
+    </header>
     <main>
       <section class="table" aria-label="Board">
         <div class="player" id="far"></div>
         <div id="board" role="group" aria-label="Chessboard"></div>
         <div class="player" id="near"></div>
-        <div class="under">
-          <fieldset id="tray" data-view="editor" hidden>
-            <legend>Choose a piece, then the squares to put it on</legend>
-            <div class="brushes"></div>
-          </fieldset>
-          <button type="button" id="flip">Flip board</button>
-          <dl id="pieces"></dl>
-        </div>
+        <button type="button" id="flip">Flip board</button>
+        <fieldset id="tray" data-view="editor" hidden>
+          <legend>Choose a piece, then the squares to put it on</legend>
+          <div class="brushes"></div>
+        </fieldset>
+        <dl id="pieces"></dl>
       </section>
 
       <div data-view="play">
       <form id="setup" class="side">
-        <h1>New match</h1>
-        <div class="rules"></div>
+        <div class="heading">
+          <h1>New match</h1>
+          <div class="rules"></div>
+        </div>
         <div class="seats"></div>
-        <p id="setup-error" class="error" role="alert"></p>
-        <button class="primary" id="start">Start match</button>
+        <footer>
+          <p id="setup-error" class="error" role="alert"></p>
+          <button class="primary" id="start">Start match</button>
+        </footer>
       </form>
 
       <section id="match" class="side" hidden aria-label="Match">
-        <header>
-          <p id="status" role="status"></p>
-          <p id="saved"></p>
+        <header class="state">
+          <p id="score" class="score" aria-hidden="true"></p>
+          <div class="outline">
+            <div role="status">
+              <p id="status" class="status"></p>
+              <p id="why"></p>
+            </div>
+            <p id="saved"></p>
+          </div>
           <div class="actions">
             <button type="button" id="retry" class="primary" hidden>Retry turn</button>
             <button type="button" id="resign">Resign</button>
@@ -49,7 +60,7 @@
             <button type="button" id="again" class="primary">New match</button>
           </div>
         </header>
-        <ol id="sheet" aria-label="Score sheet"></ol>
+        <ol id="sheet" class="sheet" aria-label="Score sheet"></ol>
       </section>
       </div>
 
@@ -60,36 +71,45 @@
           <ol id="saved-matches"></ol>
         </div>
         <div id="review" hidden>
-          <header>
-            <h1 id="review-title" tabindex="-1"></h1>
-            <p id="review-result"></p>
-            <div class="actions" role="group" aria-label="Go through the match">
-              <button type="button" id="first">First</button>
-              <button type="button" id="previous">Previous</button>
-              <button type="button" id="next">Next</button>
-              <button type="button" id="last">Last</button>
+          <header class="state">
+            <p id="review-score" class="score" aria-hidden="true"></p>
+            <div class="outline">
+              <h1 id="review-title" tabindex="-1"></h1>
+              <p id="review-result"></p>
             </div>
             <div class="actions">
               <button type="button" id="resume" class="primary">Resume match</button>
               <button type="button" id="leave">Back</button>
             </div>
           </header>
-          <ol id="review-sheet" aria-label="Score sheet"></ol>
+          <div class="steps" role="group" aria-label="Go through the match">
+            <button type="button" id="first">First</button>
+            <button type="button" id="previous">Previous</button>
+            <button type="button" id="next">Next</button>
+            <button type="button" id="last">Last</button>
+          </div>
+          <ol id="review-sheet" class="sheet" aria-label="Score sheet"></ol>
         </div>
       </section>
 
       <section id="tournament" class="side" data-view="tournament" hidden aria-label="Tournament">
         <div id="tournament-home">
           <form id="tournament-setup">
-            <h1>New tournament</h1>
-            <p>Everyone plays everyone, one match at a time.</p>
-            <div class="rules"></div>
+            <div class="heading">
+              <div>
+                <h1>New tournament</h1>
+                <p>Everyone plays everyone, one match at a time.</p>
+              </div>
+              <div class="rules"></div>
+            </div>
             <ol id="entrants" aria-label="Players"></ol>
             <button type="button" id="add-entrant">Add player</button>
-            <label class="per-pair">Matches per pair <input id="games-per-pair" type="number" min="1" max="20" required value="2"></label>
-            <p id="tournament-total" role="status"></p>
-            <p id="tournament-setup-error" class="error" role="alert"></p>
-            <button class="primary" id="start-tournament">Start tournament</button>
+            <footer>
+              <p id="tournament-setup-error" class="error" role="alert"></p>
+              <label class="per-pair">Matches per pair <input id="games-per-pair" type="number" min="1" max="20" required value="2"></label>
+              <button class="primary" id="start-tournament">Start tournament</button>
+              <p id="tournament-total" role="status"></p>
+            </footer>
           </form>
           <section id="past" aria-labelledby="past-title">
             <h2 id="past-title">Earlier tournaments</h2>
@@ -98,11 +118,14 @@
           </section>
         </div>
         <div id="tournament-view" hidden>
-          <header>
-            <h1 id="tournament-status" role="status"></h1>
-            <p id="tournament-now"></p>
-            <p id="tournament-error" class="error" role="alert"></p>
-            <p id="tournament-damaged"></p>
+          <header class="state">
+            <div class="outline">
+              <h1 id="tournament-status" role="status"></h1>
+              <div class="spent" aria-hidden="true"><i id="tournament-progress"></i></div>
+              <p id="tournament-now"></p>
+              <p id="tournament-error" class="error" role="alert"></p>
+              <p id="tournament-damaged"></p>
+            </div>
             <div class="actions">
               <button type="button" id="retry-tournament" class="primary">Retry turn</button>
               <button type="button" id="stop-tournament">Stop tournament</button>
@@ -114,13 +137,13 @@
             <table>
               <thead>
                 <tr>
-                  <th scope="col"><abbr title="Rank">#</abbr></th>
+                  <th scope="col"><abbr title="Place">#</abbr></th>
                   <th scope="col">Player</th>
-                  <th scope="col"><abbr title="Points">Pts</abbr></th>
-                  <th scope="col"><abbr title="Matches played">Pld</abbr></th>
-                  <th scope="col"><abbr title="Wins">W</abbr></th>
-                  <th scope="col"><abbr title="Draws">D</abbr></th>
-                  <th scope="col"><abbr title="Losses">L</abbr></th>
+                  <th scope="col" id="points-head">Points</th>
+                  <th scope="col">Played</th>
+                  <th scope="col">Won</th>
+                  <th scope="col">Drawn</th>
+                  <th scope="col">Lost</th>
                   <th scope="col"><abbr title="Illegal moves">Illegal</abbr></th>
                   <th scope="col"><abbr title="Matches lost by forfeit">Forfeits</abbr></th>
                   <th scope="col"><abbr title="Average time per turn">Time</abbr></th>
@@ -134,9 +157,11 @@
       </section>
 
       <section id="editor" class="side" data-view="editor" hidden aria-label="Variants">
-        <h1>Variants</h1>
+        <div class="heading">
+          <h1>Variants</h1>
+          <button type="button" id="new-variant">New variant</button>
+        </div>
         <ul id="saved-variants" aria-label="Saved variants"></ul>
-        <button type="button" id="new-variant">New variant</button>
 
         <form id="draft" autocomplete="off">
           <label>Variant name <input name="name" required spellcheck="false" aria-describedby="name-hint"></label>
@@ -169,7 +194,7 @@
 
           <h2>Start</h2>
           <p class="hint">Set up the position on the board.</p>
-          <label>First to move
+          <label class="first-move">First to move
             <select name="side">
               <option value="w">White</option>
               <option value="b">Black</option>
@@ -239,7 +264,7 @@
     <template id="seat-template">
     <fieldset class="seat">
       <legend></legend>
-      <label>Player
+      <label class="wide">Player
         <select name="kind">
           <option value="human">Human</option>
           <option value="uci">Chess engine (UCI)</option>
@@ -248,31 +273,29 @@
         </select>
       </label>
       <fieldset data-kind="uci">
-        <label>Engine file <input name="path" required placeholder="C:\engines\stockfish.exe" spellcheck="false"></label>
-        <div class="pair">
-          <label>Search by
-            <select name="search">
-              <option value="milliseconds">Time (ms)</option>
-              <option value="depth">Depth</option>
-              <option value="nodes">Nodes</option>
-            </select>
-          </label>
-          <label>Amount <input name="amount" type="number" min="1" required value="1000"></label>
-        </div>
-        <label>Engine options, one per line <textarea name="options" rows="2" placeholder="Skill Level = 5" spellcheck="false"></textarea></label>
+        <label class="wide">Engine file <input name="path" required placeholder="C:\engines\stockfish.exe" spellcheck="false"></label>
+        <label>Search by
+          <select name="search">
+            <option value="milliseconds">Time (ms)</option>
+            <option value="depth">Depth</option>
+            <option value="nodes">Nodes</option>
+          </select>
+        </label>
+        <label>Amount <input name="amount" type="number" min="1" required value="1000"></label>
+        <label class="wide">Engine options, one per line <textarea name="options" rows="2" placeholder="Skill Level = 5" spellcheck="false"></textarea></label>
       </fieldset>
       <fieldset data-kind="llm">
-        <label>API
+        <label class="wide">API
           <select name="protocol">
             <option value="anthropic">Anthropic</option>
             <option value="open_ai">OpenAI-compatible</option>
             <option value="text">OpenAI-compatible, model without tools</option>
           </select>
         </label>
-        <label>Address <input name="base_url" type="url" required value="https://api.anthropic.com" spellcheck="false"></label>
+        <label class="wide">Address <input name="base_url" type="url" required value="https://api.anthropic.com" spellcheck="false"></label>
+        <label class="wide">Environment variable with the key <input name="key_variable" value="ANTHROPIC_API_KEY" placeholder="None" spellcheck="false" autocomplete="off"></label>
+        <label class="check wide"><input name="keep_history" type="checkbox" checked> Keep one conversation for the whole match</label>
         <label>Model <input name="model" required value="claude-opus-5-6" spellcheck="false"></label>
-        <label>Environment variable with the key <input name="key_variable" value="ANTHROPIC_API_KEY" placeholder="None" spellcheck="false" autocomplete="off"></label>
-        <label class="check"><input name="keep_history" type="checkbox" checked> Keep one conversation for the whole match</label>
       </fieldset>
       <fieldset data-kind="claude_code">
         <label>Model <input name="claude_model" placeholder="Claude Code default" spellcheck="false"></label>
@@ -288,13 +311,16 @@
             <option value="max">Maximum</option>
           </select>
         </label>
-        <div class="pair">
-          <label>Tool calls per turn <input name="tool_calls" type="number" min="1" required value="30"></label>
-          <label>Previews per turn <input name="simulations" type="number" min="0" required value="10"></label>
-        </div>
       </fieldset>
       <fieldset data-kind="uci llm claude_code">
-        <label>Seconds per turn <input name="turn_seconds" type="number" min="1" value="120" placeholder="No limit"></label>
+        <div class="limits wide" role="group" aria-label="Limits per turn">
+          <p class="wide">Limits per turn</p>
+          <fieldset data-kind="llm claude_code">
+            <label>Tool calls <input name="tool_calls" type="number" min="1" required value="30"></label>
+            <label>Previews <input name="simulations" type="number" min="0" required value="10"></label>
+          </fieldset>
+          <label>Seconds <input name="turn_seconds" type="number" min="1" value="120" placeholder="No limit"></label>
+        </div>
       </fieldset>
     </fieldset>
     </template>

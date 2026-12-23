@@ -1,13 +1,17 @@
 import type { Color } from "./api";
 import { byId, make } from "./dom";
+import sprite from "./pieces.svg?raw";
 
-const GLYPHS: Record<string, string> = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
 const NAMES: Record<string, string> = {
   k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn",
 };
-const TEXT_STYLE = "\uFE0E";
 
+const SVG = "http://www.w3.org/2000/svg";
 const DRAG_START = 5;
+/** Piece size as a share of the board's width, as in the `#board button` rule. */
+const PIECE_SIZE = 0.1175;
+
+document.body.append(new DOMParser().parseFromString(sprite, "image/svg+xml").documentElement);
 
 const root = byId("board");
 const dialog = byId<HTMLDialogElement>("promotion");
@@ -85,13 +89,23 @@ export function pieceName(symbol: string): string {
 
 export function piece(symbol: string): HTMLElement {
   const letter = symbol.toLowerCase();
-  const glyph = GLYPHS[letter];
-  const side = symbol === letter ? "black" : "white";
-  return make(
-    "span",
-    `piece ${side}${glyph ? "" : " token"}`,
-    glyph ? glyph + TEXT_STYLE : letter.toUpperCase(),
-  );
+  const standard = letter in NAMES;
+  const drawing = document.createElementNS(SVG, "svg");
+  drawing.setAttribute("viewBox", "0 0 100 100");
+  drawing.setAttribute("aria-hidden", "true");
+  const shape = document.createElementNS(SVG, "use");
+  shape.setAttribute("href", `#piece-${standard ? letter : "new"}`);
+  drawing.append(shape);
+  if (!standard) {
+    const mark = document.createElementNS(SVG, "text");
+    mark.setAttribute("x", "50");
+    mark.setAttribute("y", "54");
+    mark.textContent = letter.toUpperCase();
+    drawing.append(mark);
+  }
+  const drawn = make("span", `piece ${symbol === letter ? "black" : "white"}`);
+  drawn.append(drawing);
+  return drawn;
 }
 
 function render() {
@@ -120,6 +134,7 @@ function render() {
         if (targets.has(square)) label.push("legal move");
         button.setAttribute("aria-label", label.join(", "));
         button.classList.toggle("last", last.includes(square));
+        button.classList.toggle("left", last[0] === square);
         button.classList.toggle("target", targets.has(square));
         button.classList.toggle("taken", targets.has(square) && !!symbol);
         button.classList.toggle("movable", movable.has(square));
@@ -218,7 +233,7 @@ function lift(started: NonNullable<typeof drag>) {
   // The board takes the pointer because render() removes the button that had it.
   root.setPointerCapture(started.id);
   const ghost = make("div", "dragged");
-  ghost.style.fontSize = `${root.clientWidth * 0.094}px`;
+  ghost.style.fontSize = `${root.clientWidth * PIECE_SIZE}px`;
   ghost.append(piece(readFen(fen).get(started.from) ?? ""));
   document.body.append(ghost);
   started.ghost = ghost;

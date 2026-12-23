@@ -7,7 +7,7 @@ import "./library.css";
 import { resume } from "./match";
 import * as nav from "./nav";
 import { orient, showNames } from "./players";
-import { describeResult } from "./result";
+import { describeResult, points } from "./result";
 import { makeSheet } from "./sheet";
 import { showPieces } from "./variant";
 
@@ -37,21 +37,12 @@ const note = byId("library-note");
 const review = byId("review");
 const title = byId("review-title");
 const resumeButton = byId<HTMLButtonElement>("resume");
-const sheet = makeSheet(byId("review-sheet"), go);
+const sheet = makeSheet(byId("review-sheet"), { pick: go });
 
 let steps: Step[] = [];
 let step = 0;
 let leave = () => {};
 let resumeShown = () => {};
-
-function points(result: MatchResult | null): [white: string, black: string] {
-  if (!result || result === "Stopped") return ["", ""];
-  const winner = "Rules" in result
-    ? result.Rules.winner
-    : result.Forfeit.loser === "White" ? "Black" : "White";
-  if (!winner) return ["½", "½"];
-  return winner === "White" ? ["1", "0"] : ["0", "1"];
-}
 
 function row({ file, summary }: Saved): HTMLElement {
   const item = make("li");
@@ -61,23 +52,21 @@ function row({ file, summary }: Saved): HTMLElement {
     : date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
   if (!summary) {
     item.className = "unreadable";
-    item.append(make("p", "", `${file} cannot be read`), make("p", "about", when));
+    item.append(make("p", "", `${file} cannot be read`), make("p", "when", when));
     return item;
   }
   const { white, black, variant, result, plies } = summary;
-  const [whitePoints, blackPoints] = points(result);
   const moves = Math.ceil(plies / 2);
-  const about = [variant, `${moves} ${moves === 1 ? "move" : "moves"}`, when];
   const button = make("button");
   button.type = "button";
   button.dataset.file = file;
   button.append(
     make("span", "side-name white", white),
-    make("span", "points", whitePoints),
+    make("span", "points", points(result).join("–")),
     make("span", "side-name black", black),
-    make("span", "points", blackPoints),
     make("span", "outcome", result ? describeResult(result) : "Not finished."),
-    make("span", "about", about.filter(Boolean).join(" · ")),
+    make("span", "about", `${variant}, ${moves} ${moves === 1 ? "move" : "moves"}`),
+    make("span", "when", when),
   );
   button.addEventListener("click", () => void open(file));
   item.append(button);
@@ -168,9 +157,9 @@ function view(events: MatchEvent[], back: () => void) {
   const last = steps[steps.length - 1];
   title.textContent = last ? `${last.white} – ${last.black}` : "";
   const ended = events.find((event) => "Ended" in event);
-  byId("review-result").textContent = ended && "Ended" in ended
-    ? describeResult(ended.Ended.result)
-    : "Not finished.";
+  const result = ended && "Ended" in ended ? ended.Ended.result : null;
+  byId("review-result").textContent = result ? describeResult(result) : "Not finished.";
+  byId("review-score").replaceChildren(...points(result).map((side) => make("span", "", side)));
   sheet.fill(events);
   showPieces([]);
   orient("White");

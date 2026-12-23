@@ -1,13 +1,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
-  type Color, type MatchConfig, type MatchEvent, type Message,
+  type Color, type MatchConfig, type MatchEvent, type MatchResult, type Message, type SeatConfig,
   playMove, resign, startMatch, stopMatch,
 } from "./api";
 import * as board from "./board";
-import { byId } from "./dom";
+import { byId, make } from "./dom";
 import * as nav from "./nav";
 import { orient, showNames, startClock, stopClock } from "./players";
-import { describeResult } from "./result";
+import { describeResult, points } from "./result";
 import { initSetup, showSetup } from "./setup";
 import { makeSheet } from "./sheet";
 
@@ -15,26 +15,35 @@ const COLORS: Color[] = ["White", "Black"];
 const setup = byId("setup");
 const match = byId("match");
 const status = byId("status");
+const why = byId("why");
+const score = byId("score");
 const saved = byId("saved");
 const resignButton = byId<HTMLButtonElement>("resign");
 const stopButton = byId<HTMLButtonElement>("stop");
 const againButton = byId<HTMLButtonElement>("again");
 const retryButton = byId<HTMLButtonElement>("retry");
-const sheet = makeSheet(byId("sheet"));
+const sheet = makeSheet(byId("sheet"), { seat: (color) => seats?.[color] });
 
 interface SavedMatch {
   file: string;
   events: MatchEvent[];
 }
 
-let limits: Record<Color, number | null> = { White: null, Black: null };
+let seats: Record<Color, SeatConfig> | null = null;
 let turn: Color | null = null;
 let opening: SavedMatch | null = null;
 let resuming: SavedMatch | null = null;
 
-function finish(text: string) {
-  turn = null;
+function tell(text: string, detail = "") {
+  match.classList.toggle("paused", !!detail);
   status.textContent = text;
+  why.textContent = detail;
+}
+
+function finish(text: string, result: MatchResult | null = null) {
+  turn = null;
+  tell(text);
+  score.replaceChildren(...points(result).map((side) => make("span", "", side)));
   resignButton.hidden = true;
   stopButton.hidden = true;
   retryButton.hidden = true;
@@ -51,13 +60,13 @@ function onEvent(event: MatchEvent) {
     board.show(event.Started.start_fen);
   } else if ("TurnStarted" in event) {
     turn = event.TurnStarted.color;
-    startClock(turn, limits[turn]);
-    status.textContent = `${turn} to move`;
+    startClock(turn, seats?.[turn].limits.turn_seconds ?? null);
+    tell(`${turn} to move`);
     resignButton.disabled = true;
     retryButton.hidden = true;
   } else if ("Paused" in event) {
     stopClock();
-    status.textContent = `Paused. ${event.Paused.color} could not play: ${event.Paused.error}`;
+    tell(`Paused. ${event.Paused.color} could not play.`, event.Paused.error);
     retryButton.hidden = false;
   } else if ("Resumed" in event) {
     showNames(event.Resumed.white, event.Resumed.black);
@@ -65,7 +74,7 @@ function onEvent(event: MatchEvent) {
     board.show(event.Moved.fen, event.Moved.mv);
   }
   sheet.record(event);
-  if ("Ended" in event) finish(describeResult(event.Ended.result));
+  if ("Ended" in event) finish(describeResult(event.Ended.result), event.Ended.result);
 }
 
 function onMessage(message: Message) {
@@ -103,11 +112,12 @@ async function start(config: MatchConfig) {
     nav.lock(false);
     throw reason;
   }
-  limits = { White: config.white.limits.turn_seconds, Black: config.black.limits.turn_seconds };
+  seats = { White: config.white, Black: config.black };
   const humans = COLORS.filter((color) =>
     (color === "White" ? config.white : config.black).player.kind === "human");
   orient(humans.length === 1 && humans[0] === "Black" ? "Black" : "White");
   saved.textContent = "";
+  score.replaceChildren();
   setup.hidden = true;
   match.hidden = false;
   sheet.fill(resuming?.events.filter((event) => !("Ended" in event)) ?? []);
