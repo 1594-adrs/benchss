@@ -12,7 +12,9 @@ export type MatchEvent =
   | { TurnStarted: { color: Color; ply: number } }
   | { ToolCalled: { color: Color; name: string; args: string; result: string } }
   | { Said: { color: Color; text: string } }
-  | { Moved: { color: Color; mv: string; fen: string } }
+  | { Moved: { color: Color; mv: string; fen: string; ms: number | null } }
+  | { Paused: { color: Color; error: string } }
+  | { Resumed: { white: string; black: string } }
   | { Ended: { result: MatchResult } };
 
 export type Message =

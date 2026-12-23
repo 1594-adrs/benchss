@@ -7,7 +7,7 @@ use benchss_harness_players::{ClaudeCodeConfig, ClaudeCodePlayer};
 use benchss_llm_players::{LlmConfig, LlmPlayer, Protocol};
 use benchss_rules::RuleSet;
 use benchss_uci_players::{Search, UciConfig, UciPlayer};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::human::{HumanInput, HumanPlayer};
@@ -20,20 +20,20 @@ pub struct MatchConfig {
     pub black: SeatConfig,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct SeatConfig {
     player: PlayerConfig,
     limits: LimitsConfig,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct LimitsConfig {
     tool_calls: u32,
     simulations: u32,
     turn_seconds: Option<u64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum PlayerConfig {
     Human,
@@ -56,7 +56,7 @@ enum PlayerConfig {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SearchConfig {
     Milliseconds(u64),
@@ -64,7 +64,7 @@ enum SearchConfig {
     Nodes(u64),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ProtocolConfig {
     Anthropic,

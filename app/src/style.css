@@ -20,6 +20,11 @@
 body { margin: 0; }
 h1, h2, p, dl, dd, ol { margin: 0; padding: 0; }
 
+body > nav { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.5rem 0.75rem 0; }
+body > nav button { padding: 0.3rem 0.8rem; border-color: transparent; font: 600 1.1rem/1.4 var(--din); }
+body > nav [aria-current] { border-color: transparent; border-bottom: 3px solid var(--ink); border-radius: 0; }
+[data-view="play"] { display: contents; }
+
 main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -201,13 +206,16 @@ dialog form { display: grid; gap: 1rem; justify-items: start; }
 .choices button { min-width: 4rem; min-height: 4rem; padding: 0.3rem; background: var(--buff); }
 
 @media (min-width: 900px) {
+  body { display: flex; flex-direction: column; height: 100vh; }
+  body > nav { padding-inline: 1.5rem; }
   main {
     grid-template-columns: minmax(0, 1fr) minmax(22rem, 30rem);
     gap: 1.5rem;
-    height: 100vh;
-    padding: 1rem 1.5rem;
+    flex: 1;
+    min-height: 0;
+    padding: 0.75rem 1.5rem 1rem;
   }
-  .table { max-width: min(46rem, calc(100vh - 11.5rem)); overflow: visible; }
+  .table { max-width: min(46rem, calc(100vh - 14rem)); overflow: visible; }
   .side { min-height: 0; overflow-y: auto; }
   #match { overflow: hidden; }
   #sheet { max-height: none; min-height: 0; }

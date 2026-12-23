@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activity;
 mod config;
 mod human;
 mod session;
@@ -9,11 +10,13 @@ use std::time::Duration;
 
 use tauri::{Manager, RunEvent};
 
-use crate::session::Sessions;
+use crate::activity::Activity;
+use crate::session::Humans;
 
 fn main() {
     let app = tauri::Builder::default()
-        .manage(Sessions::default())
+        .manage(Activity::default())
+        .manage(Humans::default())
         .invoke_handler(tauri::generate_handler![
             session::check_variant,
             session::start_match,
@@ -25,7 +28,7 @@ fn main() {
         .expect("the app cannot start");
     app.run(|app, event| {
         if let RunEvent::ExitRequested { .. } = event
-            && let Some(done) = app.state::<Sessions>().stop()
+            && let Some(done) = app.state::<Activity>().close()
         {
             tauri::async_runtime::block_on(async {
                 let _ = tokio::time::timeout(Duration::from_secs(3), done).await;

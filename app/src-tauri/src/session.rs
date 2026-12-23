@@ -2,21 +2,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use benchss_arena::{Event, Match, MatchRecord, Stopper};
+use benchss_arena::{Event, Match, MatchRecord};
 use benchss_rules::Color;
 use serde::Serialize;
-use tauri::async_runtime::JoinHandle;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use crate::activity::Activity;
 use crate::config::{MatchConfig, rules};
 use crate::human::HumanInput;
 
 const STANDARD_LETTERS: &str = "kqrbnp";
-const ALREADY_RUNNING: &str = "A match is already running.";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -29,44 +28,20 @@ pub enum Message {
 
 type Sink = Box<dyn Fn(Message) + Send + Sync>;
 
-struct Session {
-    stopper: Stopper,
-    white: Option<UnboundedSender<HumanInput>>,
-    black: Option<UnboundedSender<HumanInput>>,
-    done: JoinHandle<()>,
-}
+type Inputs = [Option<UnboundedSender<HumanInput>>; 2];
 
+/// Where the moves of the humans in the current match go, White first.
 #[derive(Default)]
-pub struct Sessions(Mutex<Option<Session>>);
+pub struct Humans(Mutex<Inputs>);
 
-impl Sessions {
-    fn lock(&self) -> MutexGuard<'_, Option<Session>> {
+impl Humans {
+    fn lock(&self) -> MutexGuard<'_, Inputs> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn is_running(&self) -> bool {
-        let session = self.lock();
-        session
-            .as_ref()
-            .is_some_and(|session| !session.done.inner().is_finished())
-    }
-
-    /// Stops the match and returns the task that ends once it is saved.
-    pub fn stop(&self) -> Option<JoinHandle<()>> {
-        let session = self.lock().take()?;
-        session.stopper.stop();
-        Some(session.done)
-    }
-
     fn send(&self, color: Color, input: HumanInput) {
-        if let Some(session) = self.lock().as_ref() {
-            let inputs = match color {
-                Color::White => &session.white,
-                Color::Black => &session.black,
-            };
-            if let Some(inputs) = inputs {
-                let _ = inputs.send(input);
-            }
+        if let Some(inputs) = &self.lock()[usize::from(color == Color::Black)] {
+            let _ = inputs.send(input);
         }
     }
 }
@@ -111,13 +86,12 @@ pub fn check_variant(json: Option<String>) -> Result<Variant, String> {
 #[tauri::command]
 pub async fn start_match(
     app: AppHandle,
-    sessions: State<'_, Sessions>,
+    activity: State<'_, Activity>,
+    humans: State<'_, Humans>,
     config: MatchConfig,
     messages: Channel<Message>,
 ) -> Result<(), String> {
-    if sessions.is_running() {
-        return Err(ALREADY_RUNNING.to_owned());
-    }
+    activity.check_idle()?;
     let data = app.path().app_data_dir();
     let folder = data.map_err(|error| error.to_string())?.join("matches");
     let sink: Sink = Box::new(move |message| {
@@ -133,37 +107,26 @@ pub async fn start_match(
     let (black_seat, black) = seat("Black", config.black).await?;
     let game = Match::new(rules.start(), white_seat, black_seat);
 
-    let mut session = sessions.lock();
-    if session
-        .as_ref()
-        .is_some_and(|session| !session.done.inner().is_finished())
-    {
-        return Err(ALREADY_RUNNING.to_owned());
-    }
-    *session = Some(Session {
-        stopper: game.stopper(),
-        white,
-        black,
-        done: tauri::async_runtime::spawn(run(game, folder, asks, sink)),
-    });
+    let stopper = game.stopper();
+    let mut inputs = humans.lock();
+    activity.run(move || stopper.stop(), run(game, folder, asks, sink))?;
+    *inputs = [white, black];
     Ok(())
 }
 
 #[tauri::command]
-pub fn play_move(sessions: State<'_, Sessions>, color: Color, mv: String) {
-    sessions.send(color, HumanInput::Move(mv));
+pub fn play_move(humans: State<'_, Humans>, color: Color, mv: String) {
+    humans.send(color, HumanInput::Move(mv));
 }
 
 #[tauri::command]
-pub fn resign(sessions: State<'_, Sessions>, color: Color) {
-    sessions.send(color, HumanInput::Resign);
+pub fn resign(humans: State<'_, Humans>, color: Color) {
+    humans.send(color, HumanInput::Resign);
 }
 
 #[tauri::command]
-pub fn stop_match(sessions: State<'_, Sessions>) {
-    if let Some(session) = sessions.lock().as_ref() {
-        session.stopper.stop();
-    }
+pub fn stop_match(activity: State<'_, Activity>) {
+    activity.stop();
 }
 
 /// Forwards a match to the window: first the events, then the human turn they led to.
