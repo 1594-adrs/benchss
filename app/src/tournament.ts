@@ -306,7 +306,11 @@ async function openMatch(n: number) {
   error.textContent = "";
   try {
     const { events } = await invoke<{ events: MatchEvent[] }>("tournament_match", { id: report?.id, n });
-    showRecord(events, () => nav.open("tournament"));
+    const game = report?.games[n - 1];
+    const names = game && { white: playerName(game.white), black: playerName(game.black) };
+    const named = events.map((event) =>
+      "Started" in event ? { Started: { ...event.Started, ...names } } : event);
+    showRecord(named, () => nav.open("tournament"));
   } catch (reason) {
     error.textContent = `Match ${n} cannot be opened: ${reason}`;
   }
