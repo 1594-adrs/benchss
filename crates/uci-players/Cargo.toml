@@ -1,0 +1,13 @@
+[package]
+name = "benchss-uci-players"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+benchss-arena = { path = "../arena" }
+benchss-rules = { path = "../rules" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["process", "io-util", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt", "macros"] }
