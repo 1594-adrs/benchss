@@ -58,12 +58,13 @@ impl Http {
         loop {
             let mut wait = Duration::from_secs(1 << attempt);
             let error = match self.client.post(self.url.clone()).json(body).send().await {
-                Ok(response) if response.status().is_success() => {
-                    return response
-                        .json()
-                        .await
-                        .map_err(|error| self.error(&format!("unreadable reply: {error}")));
-                }
+                Ok(response) if response.status().is_success() => match response.bytes().await {
+                    Ok(bytes) => {
+                        return serde_json::from_slice(&bytes)
+                            .map_err(|error| self.error(&format!("unreadable reply: {error}")));
+                    }
+                    Err(error) => self.error(&format!("the reply was cut off: {error}")),
+                },
                 Ok(response) => {
                     let status = response.status();
                     if let Some(seconds) = retry_after(response.headers()) {

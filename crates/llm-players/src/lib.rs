@@ -117,7 +117,10 @@ impl LlmPlayer {
             for text in reply.said.iter().filter(|text| !text.trim().is_empty()) {
                 turn.say(text);
             }
-            self.messages.push(reply.message);
+            // The Anthropic API rejects an empty message in the history.
+            if reply.message["content"] != Value::Array(Vec::new()) {
+                self.messages.push(reply.message);
+            }
             if reply.calls.is_empty() {
                 silent += 1;
                 if silent == MAX_SILENT_REPLIES {

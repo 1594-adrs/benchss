@@ -172,9 +172,6 @@ fn anthropic_reply(response: &Value) -> Result<Reply, PlayerError> {
             _ => {}
         }
     }
-    if blocks.is_empty() {
-        return Err(PlayerError("the model sent an empty reply".to_owned()));
-    }
     Ok(Reply {
         said,
         calls,
@@ -186,7 +183,9 @@ fn anthropic_reply(response: &Value) -> Result<Reply, PlayerError> {
 fn chat_message(response: &Value) -> Result<(Value, Vec<String>), PlayerError> {
     let choice = &response["choices"][0];
     let Some(received) = choice["message"].as_object() else {
-        return Err(PlayerError("the server sent no message".to_owned()));
+        let reason = response["error"]["message"].as_str();
+        let reason = reason.unwrap_or("the server sent no message");
+        return Err(PlayerError(reason.to_owned()));
     };
     if let Some(stop @ ("length" | "content_filter")) = choice["finish_reason"].as_str() {
         return Err(PlayerError(format!("the model stopped: {stop}")));

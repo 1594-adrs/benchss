@@ -15,6 +15,8 @@ use tokio::net::TcpListener;
 
 const KEY: &str = "sk-secret-123";
 const START: &str = "Game start. Your move.\n";
+/// A status that makes the test server hang up in the middle of its reply.
+const CUT_OFF: u16 = 0;
 const NUDGE: &str = "Call move to finish your turn.";
 
 struct Request {
@@ -48,6 +50,11 @@ async fn serve(replies: Vec<(u16, &'static str, Value)>) -> Server {
             stream.read_exact(&mut body).await.unwrap();
             let body = serde_json::from_slice(&body).unwrap();
             seen.lock().unwrap().push(Request { head, body });
+            if status == CUT_OFF {
+                let cut = "HTTP/1.1 200 X\r\ncontent-length: 99\r\n\r\n{";
+                stream.write_all(cut.as_bytes()).await.unwrap();
+                continue;
+            }
             let reply = reply.to_string();
             let answer = format!(
                 "HTTP/1.1 {status} X\r\n{header}connection: close\r\ncontent-length: {}\r\n\r\n{reply}",
@@ -384,6 +391,34 @@ async fn three_replies_without_a_call_lose_the_turn() {
 }
 
 #[tokio::test]
+async fn an_empty_reply_is_nudged() {
+    let server = serve(vec![claude("end_turn", json!([])), claude_move("e2e4")]).await;
+    let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
+    assert_eq!(record.result(), Some(&no_move(Color::Black)));
+    let requests = server.requests.lock().unwrap();
+    let messages = requests[1].body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["content"][1]["text"], NUDGE);
+}
+
+#[tokio::test]
+async fn cut_off_replies_are_retried_after_a_second() {
+    let server = serve(vec![(CUT_OFF, "", Value::Null), claude_move("e2e4")]).await;
+    let started = Instant::now();
+    let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
+    assert_eq!(record.result(), Some(&no_move(Color::Black)));
+    assert!(started.elapsed().as_millis() >= 1000);
+}
+
+#[tokio::test]
+async fn long_server_errors_are_cut() {
+    let reply = json!({ "error": { "message": "é".repeat(900) } });
+    let server = serve(vec![(400, "", reply)]).await;
+    let record = play(config(Protocol::OpenAi, &server.url), &[]).await;
+    assert_eq!(error(&record).chars().count(), 300);
+}
+
+#[tokio::test]
 async fn abnormal_stops_are_errors() {
     let partial = json!([{ "type": "tool_use", "id": "m", "name": "move", "input": {} }]);
     for (protocol, reply, expected) in [
@@ -398,11 +433,6 @@ async fn abnormal_stops_are_errors() {
             "the model stopped: max_tokens",
         ),
         (
-            Protocol::Anthropic,
-            claude("end_turn", json!([])),
-            "the model sent an empty reply",
-        ),
-        (
             Protocol::OpenAi,
             chat("length", json!({ "content": "" })),
             "the model stopped: length",
@@ -411,6 +441,11 @@ async fn abnormal_stops_are_errors() {
             Protocol::OpenAi,
             (200, "", json!({})),
             "the server sent no message",
+        ),
+        (
+            Protocol::OpenAi,
+            (200, "", json!({ "error": { "message": "no credits" } })),
+            "no credits",
         ),
     ] {
         let server = serve(vec![reply]).await;
