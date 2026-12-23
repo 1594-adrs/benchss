@@ -95,6 +95,17 @@ main {
   outline: 1px solid var(--ink);
 }
 #board .taken::after { inset: 4%; width: auto; height: auto; background: none; outline: 0.8cqi solid #e9c65b; }
+#board .movable { touch-action: none; }
+#board .lifted .piece { opacity: 0.25; }
+.dragged {
+  position: fixed;
+  z-index: 2;
+  top: 0;
+  left: 0;
+  line-height: 1;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
 #board button:focus-visible { z-index: 1; outline: 4px solid var(--flag); outline-offset: -4px; }
 .rank, .file {
   position: absolute;
@@ -136,7 +147,7 @@ button {
 }
 button:disabled { opacity: 0.5; cursor: default; }
 #board button { cursor: default; }
-#board:has([aria-pressed]) button { cursor: pointer; }
+#board:has([aria-pressed]) button, #board.composing button { cursor: pointer; }
 .primary { color: #fff; background: var(--pen); border-color: var(--pen); }
 :focus-visible { outline: 3px solid var(--pen); outline-offset: 2px; }
 
@@ -203,7 +214,7 @@ dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: rgb(27 42 59 / 0.45); }
 dialog form { display: grid; gap: 1rem; justify-items: start; }
 .choices { display: flex; flex-wrap: wrap; gap: 0.5rem; font-size: 2.6rem; line-height: 1; }
-.choices button { min-width: 4rem; min-height: 4rem; padding: 0.3rem; background: var(--buff); }
+.choices button { display: grid; place-items: center; min-width: 4rem; min-height: 4rem; padding: 0.3rem; background: var(--buff); }
 
 @media (min-width: 900px) {
   body { display: flex; flex-direction: column; height: 100vh; }
