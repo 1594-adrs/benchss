@@ -515,6 +515,15 @@ async fn abnormal_stops_are_errors() {
 }
 
 #[tokio::test]
+async fn an_error_inside_a_good_reply_is_cut_and_never_leaks_the_key() {
+    let message = format!("bad key {KEY} {}", "x".repeat(900));
+    let server = serve(vec![(200, "", json!({ "error": { "message": message } }))]).await;
+    let record = play(config(Protocol::OpenAi, &server.url), &[]).await;
+    assert!(error(&record).starts_with("bad key *** x"));
+    assert_eq!(error(&record).chars().count(), 300);
+}
+
+#[tokio::test]
 async fn a_rejected_key_is_not_retried_nor_leaked() {
     let message = format!("bad key {KEY}");
     let server = serve(vec![

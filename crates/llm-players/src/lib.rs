@@ -122,7 +122,13 @@ impl LlmPlayer {
                 self.protocol
                     .request(&self.model, self.effort.as_deref(), &intro, &self.messages);
             let response = self.http.post(&body).await?;
-            let reply = self.protocol.reply(&response)?;
+            let reply = self
+                .protocol
+                .reply(&response)
+                .map_err(|error| PlayerError {
+                    message: self.http.printable(&error.message),
+                    ..error
+                })?;
             for text in reply.said.iter().filter(|text| !text.trim().is_empty()) {
                 turn.say(text);
             }

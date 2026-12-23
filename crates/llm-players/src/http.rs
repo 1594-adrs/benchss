@@ -88,11 +88,16 @@ impl Http {
     }
 
     fn error(&self, text: &str) -> PlayerError {
+        PlayerError::technical(self.printable(text))
+    }
+
+    /// A server's words without the key, cut to a length the record can keep.
+    pub(crate) fn printable(&self, text: &str) -> String {
         let text = match &self.key {
             Some(key) => text.replace(key.as_str(), "***"),
             None => text.to_owned(),
         };
-        PlayerError::technical(text.chars().take(ERROR_CHARS).collect::<String>())
+        text.chars().take(ERROR_CHARS).collect()
     }
 }
 
