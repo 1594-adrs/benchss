@@ -1,6 +1,413 @@
-import "./tournament.css";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import {
+  type Color, type MatchEvent, type MatchResult, type SeatConfig, type Variant, stopMatch,
+} from "./api";
+import * as board from "./board";
+import { byId, make } from "./dom";
+import { showRecord } from "./library";
 import * as nav from "./nav";
+import { orient, showNames, startClock, stopClock } from "./players";
+import { describeResult } from "./result";
+import { type SeatForm, seatForm } from "./seat";
+import { showPieces, variantPicker } from "./variant";
+import "./tournament.css";
+
+interface Entrant { name: string; seat: SeatConfig }
+
+interface Row {
+  player: number;
+  rank: number;
+  points: number;
+  played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  illegal_moves: number;
+  forfeits: number;
+  average_ms: number | null;
+}
+
+interface Game { white: number; black: number; result: MatchResult | null }
+
+interface Report {
+  id: string;
+  variant: Variant;
+  players: Entrant[];
+  games: Game[];
+  table: Row[];
+  damaged: number[];
+}
+
+type Update =
+  | { kind: "report"; report: Report }
+  | { kind: "playing"; n: number }
+  | { kind: "event"; event: MatchEvent }
+  | { kind: "paused"; error: string }
+  | { kind: "finished" };
+
+interface Listed {
+  id: string;
+  tournament: { Ok: { variant: string; players: string[]; played: number; total: number } } | { Err: string };
+}
+
+const MIN_PLAYERS = 2;
+const MAX_PLAYERS = 12;
+const home = byId("tournament-home");
+const view = byId("tournament-view");
+const form = byId<HTMLFormElement>("tournament-setup");
+const entrantList = byId("entrants");
+const addButton = byId<HTMLButtonElement>("add-entrant");
+const perPair = byId<HTMLInputElement>("games-per-pair");
+const setupError = byId("tournament-setup-error");
+const pastError = byId("past-error");
+const error = byId("tournament-error");
+const retryButton = byId("retry-tournament");
+const continueButton = byId("continue-tournament");
+const picker = variantPicker((text) => (setupError.textContent = text));
+
+let entrants: { element: HTMLElement; name: HTMLInputElement; seat: SeatForm; remove: HTMLButtonElement }[] = [];
+let added = 0;
+let report: Report | null = null;
+let running = false;
+let current = 0;
+
+function button(text: string, onClick: () => void, label = text): HTMLButtonElement {
+  const made = make("button", "", text);
+  made.type = "button";
+  made.setAttribute("aria-label", label);
+  made.addEventListener("click", onClick);
+  return made;
+}
+
+function addEntrant() {
+  added += 1;
+  const element = make("li", "entrant");
+  const name = make("input");
+  name.required = true;
+  name.maxLength = 40;
+  name.spellcheck = false;
+  const label = make("label", "", "Name");
+  label.append(name);
+  const seat = seatForm(`entrant${added}`, "", { human: false });
+  const settings = make("details");
+  settings.open = true;
+  settings.append(make("summary", "", "Settings"), seat.element);
+  const remove = button("Remove", () => {
+    entrants = entrants.filter((entrant) => entrant.element !== element);
+    element.remove();
+    renumber();
+    addButton.focus();
+  });
+  element.append(label, remove, settings);
+  entrants.push({ element, name, seat, remove });
+  entrantList.append(element);
+  renumber();
+}
+
+function renumber() {
+  entrants.forEach(({ name, seat, remove }, index) => {
+    const player = `Player ${index + 1}`;
+    name.setAttribute("aria-label", `Name of player ${index + 1}`);
+    remove.setAttribute("aria-label", `Remove player ${index + 1}`);
+    remove.disabled = entrants.length <= MIN_PLAYERS;
+    (seat.element.querySelector("legend") as HTMLElement).textContent = player;
+  });
+  addButton.disabled = entrants.length >= MAX_PLAYERS;
+  countMatches();
+}
+
+function countMatches() {
+  const total = ((entrants.length * (entrants.length - 1)) / 2) * perPair.valueAsNumber;
+  byId("tournament-total").textContent =
+    perPair.validity.valid ? `${entrants.length} players, ${matches(total)} in total.` : "";
+}
+
+const matches = (count: number) => (count === 1 ? "1 match" : `${count} matches`);
+
+function points(value: number): string {
+  const whole = Math.floor(value);
+  return value === whole ? String(whole) : `${whole || ""}½`;
+}
+
+function scoreline(result: MatchResult): string {
+  if (result === "Stopped") return "";
+  const winner = "Rules" in result ? result.Rules.winner
+    : result.Forfeit.loser === "White" ? "Black" : "White";
+  return winner === "White" ? "1–0" : winner === "Black" ? "0–1" : "½–½";
+}
+
+function duration(ms: number | null): string {
+  if (ms === null) return "–";
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+const playerName = (index: number) => report?.players[index]?.name ?? "";
+
+function standing(row: Row): HTMLElement {
+  const line = make("tr");
+  const name = make("th", "", playerName(row.player));
+  name.scope = "row";
+  const { rank, played, wins, draws, losses, illegal_moves, forfeits } = row;
+  line.append(make("td", "", String(rank)), name, make("td", "points", points(row.points)));
+  for (const value of [played, wins, draws, losses, illegal_moves, forfeits, duration(row.average_ms)]) {
+    line.append(make("td", "", String(value)));
+  }
+  return line;
+}
+
+function pairing(game: Game, n: number): HTMLElement {
+  const item = make("li");
+  const playable = game.result && !running;
+  const line = playable ? button("", () => void openMatch(n)) : make("div");
+  line.classList.add("pairing");
+  const now = running && n === current;
+  if (now) line.setAttribute("aria-current", "true");
+  const score = game.result ? scoreline(game.result) : now ? "now" : "–";
+  line.append(
+    make("span", "number", String(n)),
+    make("span", "white", playerName(game.white)),
+    make("span", "score", score),
+    make("span", "black", playerName(game.black)),
+  );
+  if (game.result) line.append(make("span", "ending", describeResult(game.result)));
+  line.removeAttribute("aria-label");
+  item.append(line);
+  return item;
+}
+
+function render() {
+  if (!report) return;
+  const { games, players, table, damaged } = report;
+  const played = games.filter((game) => game.result).length;
+  const game = running && games[current - 1];
+  if (view.hidden) {
+    home.hidden = true;
+    view.hidden = false;
+    view.scrollIntoView();
+  }
+  byId("tournament-status").textContent =
+    game ? `Match ${current} of ${games.length}`
+    : played === games.length ? "Tournament finished"
+    : `${played} of ${matches(games.length)} played`;
+  byId("tournament-now").textContent =
+    game ? `${playerName(game.white)} against ${playerName(game.black)}` : `Rules: ${report.variant.name}`;
+  byId("tournament-damaged").textContent = damaged.length
+    ? `Damaged files: ${damaged.map((n) => `match ${n}`).join(", ")}. Continuing plays them again.`
+    : "";
+  byId("stop-tournament").hidden = !running;
+  continueButton.hidden = running || played === games.length;
+  byId("close-tournament").hidden = running;
+  byId("standings").replaceChildren(...table.map(standing));
+  const perRound = (players.length * (players.length - 1)) / 2;
+  const rounds: HTMLElement[] = [];
+  for (let start = 0; start < games.length; start += perRound) {
+    const list = make("ol");
+    list.append(...games.slice(start, start + perRound).map((each, index) => pairing(each, start + index + 1)));
+    rounds.push(make("h2", "", `Round ${start / perRound + 1}`), list);
+  }
+  byId("pairings").replaceChildren(...rounds);
+}
+
+function resume() {
+  retryButton.hidden = true;
+  error.textContent = "";
+}
+
+function pause(message: string, retry: string) {
+  stopClock();
+  error.textContent = message;
+  retryButton.textContent = retry;
+  retryButton.hidden = false;
+}
+
+function showStart() {
+  if (!report) return;
+  showPieces(report.variant.pieces);
+  board.show(report.variant.fen);
+}
+
+function seated(color: Color): Entrant | undefined {
+  const game = report?.games[current - 1];
+  return game && report?.players[color === "White" ? game.white : game.black];
+}
+
+function onEvent(event: MatchEvent) {
+  if ("TurnStarted" in event) {
+    const { color } = event.TurnStarted;
+    resume();
+    startClock(color, seated(color)?.seat.limits.turn_seconds ?? null);
+  } else if ("Moved" in event) {
+    board.show(event.Moved.fen, event.Moved.mv);
+  } else if ("Paused" in event) {
+    pause(`${seated(event.Paused.color)?.name} failed: ${event.Paused.error}`, "Retry turn");
+  } else if ("Ended" in event) {
+    stopClock();
+  }
+}
+
+function onUpdate(update: Update) {
+  switch (update.kind) {
+    case "report":
+      report = update.report;
+      running = true;
+      render();
+      break;
+    case "playing":
+      current = update.n;
+      resume();
+      showStart();
+      showNames(seated("White")?.name, seated("Black")?.name);
+      render();
+      break;
+    case "event":
+      onEvent(update.event);
+      break;
+    case "paused":
+      pause(update.error, "Try again");
+      break;
+    case "finished":
+      running = false;
+      current = 0;
+      resume();
+      stopClock();
+      nav.lock(false);
+      render();
+  }
+}
+
+/** Starts or continues a tournament; from its first update, everything on screen follows the channel. */
+async function run(command: string, args: Record<string, unknown>, failed: HTMLElement) {
+  const section = byId("tournament");
+  failed.textContent = "";
+  section.inert = true;
+  nav.lock(true);
+  orient("White");
+  try {
+    await invoke(command, { ...args, updates: new Channel<Update>(onUpdate) });
+  } catch (reason) {
+    nav.lock(false);
+    failed.textContent = String(reason);
+  } finally {
+    section.inert = false;
+  }
+}
+
+async function open(id: string) {
+  pastError.textContent = "";
+  try {
+    report = await invoke<Report>("open_tournament", { id });
+    showReport();
+  } catch (reason) {
+    pastError.textContent = String(reason);
+  }
+}
+
+async function openMatch(n: number) {
+  error.textContent = "";
+  try {
+    const { events } = await invoke<{ events: MatchEvent[] }>("tournament_match", { id: report?.id, n });
+    showRecord(events, () => nav.open("tournament"));
+  } catch (reason) {
+    error.textContent = `Match ${n} cannot be opened: ${reason}`;
+  }
+}
+
+function past({ id, tournament }: Listed): HTMLElement {
+  const item = make("li");
+  const date = new Date(Number(id)).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+  item.append(make("h3", "", date));
+  if ("Err" in tournament) {
+    item.append(make("p", "error", `This tournament cannot be read: ${tournament.Err}`));
+    return item;
+  }
+  const { variant, players, played, total } = tournament.Ok;
+  item.append(
+    make("p", "", players.join(", ")),
+    make("p", "progress", `${variant}, ${played} of ${matches(total)} played`),
+  );
+  const actions = make("div", "actions");
+  actions.append(button("Open", () => void open(id), `Open the tournament of ${date}`));
+  if (played < total) {
+    actions.append(button("Continue", () => void run("continue_tournament", { id }, pastError),
+      `Continue the tournament of ${date}`));
+  }
+  item.append(actions);
+  return item;
+}
+
+async function list() {
+  try {
+    const listed = await invoke<Listed[]>("list_tournaments");
+    byId("past").hidden = !listed.length;
+    byId("past-list").replaceChildren(...listed.map(past));
+  } catch (reason) {
+    byId("past").hidden = false;
+    pastError.textContent = `Earlier tournaments cannot be listed: ${reason}`;
+  }
+}
+
+function showReport() {
+  resume();
+  showNames();
+  showStart();
+  render();
+}
+
+function showHome() {
+  report = null;
+  view.hidden = true;
+  home.hidden = false;
+  pastError.textContent = "";
+  showNames();
+  void picker.refresh();
+  void list();
+}
+
+async function start() {
+  const startButton = byId<HTMLButtonElement>("start-tournament");
+  startButton.disabled = true;
+  startButton.textContent = "Checking players";
+  try {
+    const config = {
+      variant_json: picker.json(),
+      players: entrants.map(({ name, seat }) => ({ name: name.value.trim(), seat: seat.read() })),
+      games_per_pair: perPair.valueAsNumber,
+    };
+    await run("start_tournament", { config }, setupError);
+  } catch (reason) {
+    setupError.textContent = String(reason);
+  } finally {
+    startButton.disabled = false;
+    startButton.textContent = "Start tournament";
+  }
+}
 
 export function initTournament() {
-  nav.register("tournament", () => {});
+  form.querySelector(".rules")?.replaceWith(picker.element);
+  for (let count = 0; count < MIN_PLAYERS; count++) addEntrant();
+  addButton.addEventListener("click", () => {
+    for (const settings of entrantList.querySelectorAll("details")) settings.open = false;
+    addEntrant();
+    entrants.at(-1)?.name.focus();
+  });
+  perPair.addEventListener("input", countMatches);
+  // A closed <details> hides the field the browser wants to point at.
+  form.addEventListener("invalid", ({ target }) => {
+    const settings = (target as HTMLElement).closest("details");
+    if (settings) settings.open = true;
+  }, true);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void start();
+  });
+  retryButton.addEventListener("click", () => {
+    retryButton.hidden = true;
+    void invoke("retry_tournament");
+  });
+  byId("stop-tournament").addEventListener("click", () => void stopMatch());
+  continueButton.addEventListener("click", () => {
+    void run("continue_tournament", { id: report?.id }, error);
+  });
+  byId("close-tournament").addEventListener("click", showHome);
+  nav.register("tournament", () => (report ? showReport() : showHome()));
 }

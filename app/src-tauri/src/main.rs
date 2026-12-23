@@ -5,6 +5,7 @@ mod activity;
 mod config;
 mod human;
 mod session;
+mod tournament;
 mod variants;
 
 use std::time::Duration;
@@ -18,6 +19,7 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(Activity::default())
         .manage(Humans::default())
+        .manage(tournament::Retry::default())
         .invoke_handler(tauri::generate_handler![
             session::check_variant,
             session::start_match,
@@ -29,6 +31,12 @@ fn main() {
             variants::read_variant,
             variants::save_variant,
             variants::delete_variant,
+            tournament::start_tournament,
+            tournament::continue_tournament,
+            tournament::retry_tournament,
+            tournament::list_tournaments,
+            tournament::open_tournament,
+            tournament::tournament_match,
         ])
         .build(tauri::generate_context!())
         .expect("the app cannot start");

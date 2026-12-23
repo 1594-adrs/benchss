@@ -26,7 +26,7 @@ pub enum Message {
     Failed { message: String },
 }
 
-type Sink = Box<dyn Fn(Message) + Send + Sync>;
+pub(crate) type Sink = Box<dyn Fn(Message) + Send + Sync>;
 
 type Inputs = [Option<UnboundedSender<HumanInput>>; 2];
 
@@ -130,7 +130,11 @@ pub fn stop_match(activity: State<'_, Activity>) {
 }
 
 /// Forwards a match to the window: first the events, then the human turn they led to.
-async fn forward(mut events: Receiver<Event>, mut asks: UnboundedReceiver<Message>, sink: &Sink) {
+pub(crate) async fn forward(
+    mut events: Receiver<Event>,
+    mut asks: UnboundedReceiver<Message>,
+    sink: &Sink,
+) {
     loop {
         tokio::select! {
             event = events.recv() => match event {

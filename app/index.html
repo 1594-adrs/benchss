@@ -57,7 +57,58 @@
       </section>
 
       <section id="tournament" class="side" data-view="tournament" hidden aria-label="Tournament">
-        <h1>Tournament</h1>
+        <div id="tournament-home">
+          <form id="tournament-setup">
+            <h1>New tournament</h1>
+            <p>Everyone plays everyone, one match at a time.</p>
+            <div class="rules"></div>
+            <ol id="entrants" aria-label="Players"></ol>
+            <button type="button" id="add-entrant">Add player</button>
+            <label class="per-pair">Matches per pair <input id="games-per-pair" type="number" min="1" max="20" required value="2"></label>
+            <p id="tournament-total" role="status"></p>
+            <p id="tournament-setup-error" class="error" role="alert"></p>
+            <button class="primary" id="start-tournament">Start tournament</button>
+          </form>
+          <section id="past" aria-labelledby="past-title">
+            <h2 id="past-title">Earlier tournaments</h2>
+            <p id="past-error" class="error" role="alert"></p>
+            <ol id="past-list"></ol>
+          </section>
+        </div>
+        <div id="tournament-view" hidden>
+          <header>
+            <h1 id="tournament-status" role="status"></h1>
+            <p id="tournament-now"></p>
+            <p id="tournament-error" class="error" role="alert"></p>
+            <p id="tournament-damaged"></p>
+            <div class="actions">
+              <button type="button" id="retry-tournament" class="primary">Retry turn</button>
+              <button type="button" id="stop-tournament">Stop tournament</button>
+              <button type="button" id="continue-tournament" class="primary">Continue</button>
+              <button type="button" id="close-tournament">All tournaments</button>
+            </div>
+          </header>
+          <div class="standings" role="region" aria-label="Standings" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col"><abbr title="Rank">#</abbr></th>
+                  <th scope="col">Player</th>
+                  <th scope="col"><abbr title="Points">Pts</abbr></th>
+                  <th scope="col"><abbr title="Matches played">Pld</abbr></th>
+                  <th scope="col"><abbr title="Wins">W</abbr></th>
+                  <th scope="col"><abbr title="Draws">D</abbr></th>
+                  <th scope="col"><abbr title="Losses">L</abbr></th>
+                  <th scope="col"><abbr title="Illegal moves">Illegal</abbr></th>
+                  <th scope="col"><abbr title="Matches lost by forfeit">Forfeits</abbr></th>
+                  <th scope="col"><abbr title="Average time per turn">Time</abbr></th>
+                </tr>
+              </thead>
+              <tbody id="standings"></tbody>
+            </table>
+          </div>
+          <div id="pairings"></div>
+        </div>
       </section>
 
       <section id="editor" class="side" data-view="editor" hidden aria-label="Variants">

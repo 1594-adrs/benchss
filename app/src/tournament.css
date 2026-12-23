@@ -1,1 +1,83 @@
-#tournament { padding: 1.25rem; }
+#tournament-home, #tournament-setup, #tournament-view, #tournament-view header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; align-content: start; }
+#tournament-home { gap: 2rem; padding: 1.25rem; }
+#tournament-setup > button { justify-self: start; }
+#start-tournament { padding: 0.6rem 1.4rem; }
+#tournament ol { list-style: none; }
+
+/* Entry list */
+#entrants { counter-reset: entrant; border-bottom: 1px solid var(--rule); }
+.entrant {
+  counter-increment: entrant;
+  display: grid;
+  grid-template-columns: 1.8rem minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem 0.7rem;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--rule);
+}
+.entrant::before { content: counter(entrant); padding-bottom: 0.3rem; font: 600 1.3rem/1.4 var(--din); }
+.entrant details { grid-column: 2 / -1; }
+.entrant summary { cursor: pointer; color: var(--faded); }
+.entrant .seat { position: relative; padding-top: 0.4rem; border-top: 0; }
+.entrant legend { position: absolute; clip-path: inset(50%); }
+.per-pair { max-width: 9rem; }
+#tournament-total:empty { display: none; }
+
+/* Earlier tournaments */
+#past-title { padding-bottom: 0.5rem; border-bottom: 2px solid var(--ink); }
+#past-list li { display: grid; gap: 0.3rem; padding: 0.7rem 0; border-bottom: 1px solid var(--rule); }
+#past h3 { margin: 0; font: 600 1.1rem/1.2 var(--din); }
+#past p { overflow-wrap: anywhere; }
+#past .progress { color: var(--faded); }
+
+/* Tournament sheet */
+#tournament-view { gap: 0; }
+#tournament-view header { gap: 0.6rem; padding: 1.25rem; }
+#tournament-now { font: 1.15rem/1.3 var(--din); overflow-wrap: anywhere; }
+#tournament-damaged { overflow-wrap: anywhere; }
+#tournament-damaged:empty { display: none; }
+
+.standings { overflow-x: auto; border-block: 2px solid var(--ink); }
+.standings table { width: 100%; border-collapse: collapse; font: 1rem/1.25 var(--din); font-variant-numeric: tabular-nums; }
+.standings th, .standings td { padding: 0.35rem 0.4rem; border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+.standings tr > :first-child { padding-left: 1.25rem; color: var(--faded); }
+.standings tr > :last-child { padding-right: 1.25rem; }
+.standings thead th { font-weight: 400; font-size: 0.85rem; color: var(--faded); }
+.standings abbr { text-decoration: none; }
+.standings tr > :nth-child(2) {
+  position: sticky;
+  left: 0;
+  min-width: 7rem;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--paper);
+}
+.standings tbody th { font-weight: 600; }
+.standings tbody tr:last-child > * { border-bottom: 0; }
+.standings .points { font-size: 1.25rem; color: var(--pen); }
+
+#pairings h2 { padding: 1.1rem 1.25rem 0.35rem; border-bottom: 1px solid var(--ink); }
+.pairing {
+  display: grid;
+  grid-template-columns: 2.2rem minmax(0, 1fr) 3.2rem minmax(0, 1fr);
+  align-items: baseline;
+  width: 100%;
+  padding: 0.4rem 1.25rem;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  font: 1rem/1.3 var(--din);
+  text-align: left;
+}
+.pairing .white, .pairing .black { overflow-wrap: anywhere; }
+.pairing .white { text-align: right; }
+.pairing .score { text-align: center; color: var(--pen); }
+.pairing .ending { grid-column: 2 / -1; text-align: center; font-size: 0.85rem; color: var(--faded); overflow-wrap: anywhere; }
+.pairing[aria-current] { background: var(--buff); }
+button.pairing:hover { background: #edf1f4; }
+button.pairing:focus-visible { outline-offset: -3px; }
+
+@media (min-width: 900px) {
+  main:has(> #tournament:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(22rem, max(30rem, 46vw)); }
+}
