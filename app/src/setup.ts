@@ -9,6 +9,11 @@ const error = byId("setup-error");
 const variant = variantPicker((text) => (error.textContent = text));
 const white = seatForm("white", "White");
 const black = seatForm("black", "Black");
+const title = form.querySelector("h1") as HTMLElement;
+const button = byId<HTMLButtonElement>("start");
+let resuming = false;
+
+const action = () => (resuming ? "Resume match" : "Start match");
 
 function remember() {
   const values: Record<string, string | boolean> = {};
@@ -34,7 +39,15 @@ function recall() {
   }
 }
 
-export const showSetup = () => void variant.refresh();
+/** Opens the form for a new match, or to choose who goes on with a saved one, whose rules are set. */
+export function showSetup(resume: boolean) {
+  resuming = resume;
+  title.textContent = resume ? "Resume match" : "New match";
+  button.textContent = action();
+  variant.element.hidden = resume;
+  error.textContent = "";
+  if (!resume) void variant.refresh();
+}
 
 export function initSetup(start: (config: MatchConfig) => Promise<void>) {
   form.querySelector(".rules")?.replaceWith(variant.element);
@@ -44,19 +57,18 @@ export function initSetup(start: (config: MatchConfig) => Promise<void>) {
   black.refresh();
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const button = byId<HTMLButtonElement>("start");
     button.disabled = true;
     button.textContent = "Starting players";
     error.textContent = "";
     try {
-      const config = { variant_json: variant.json(), white: white.read(), black: black.read() };
+      const config = { variant_json: resuming ? null : variant.json(), white: white.read(), black: black.read() };
       remember();
       await start(config);
     } catch (reason) {
       error.textContent = String(reason);
     } finally {
       button.disabled = false;
-      button.textContent = "Start match";
+      button.textContent = action();
     }
   });
 }

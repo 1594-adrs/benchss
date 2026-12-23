@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use benchss_arena::{Event, Match, MatchRecord};
-use benchss_rules::Color;
+use benchss_arena::{Event, Match, MatchRecord, Retrier, Seat};
+use benchss_rules::{Color, RuleSet};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -12,8 +12,9 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::activity::Activity;
-use crate::config::{MatchConfig, rules};
+use crate::config::{MatchConfig, SeatConfig, rules};
 use crate::human::HumanInput;
+use crate::library;
 
 const STANDARD_LETTERS: &str = "kqrbnp";
 
@@ -43,6 +44,16 @@ impl Humans {
         if let Some(inputs) = &self.lock()[usize::from(color == Color::Black)] {
             let _ = inputs.send(input);
         }
+    }
+}
+
+/// Retries the turn that paused the current match. Without it, a pause would end in a forfeit.
+#[derive(Default)]
+pub struct Pause(Mutex<Option<Retrier>>);
+
+impl Pause {
+    fn lock(&self) -> MutexGuard<'_, Option<Retrier>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -86,31 +97,66 @@ pub fn check_variant(json: Option<String>) -> Result<Variant, String> {
 #[tauri::command]
 pub async fn start_match(
     app: AppHandle,
-    activity: State<'_, Activity>,
-    humans: State<'_, Humans>,
     config: MatchConfig,
     messages: Channel<Message>,
 ) -> Result<(), String> {
+    let rules = rules(config.variant_json.as_deref())?;
+    let start = |white, black| Ok(Match::new(rules.start(), white, black));
+    launch(&app, &rules, [config.white, config.black], messages, start).await
+}
+
+/// Goes on with a stopped match; the result is saved in a new file.
+#[tauri::command]
+pub async fn resume_match(
+    app: AppHandle,
+    file: String,
+    white: SeatConfig,
+    black: SeatConfig,
+    messages: Channel<Message>,
+) -> Result<(), String> {
+    let record = library::stopped(&library::folder(&app)?, &file)?;
+    let game = record.game().map_err(|error| error.to_string())?;
+    let resume =
+        |white, black| Match::resume(record, white, black).map_err(|error| error.to_string());
+    launch(
+        &app,
+        game.position().rules(),
+        [white, black],
+        messages,
+        resume,
+    )
+    .await
+}
+
+async fn launch(
+    app: &AppHandle,
+    rules: &Arc<RuleSet>,
+    [white, black]: [SeatConfig; 2],
+    messages: Channel<Message>,
+    build: impl FnOnce(Seat, Seat) -> Result<Match, String>,
+) -> Result<(), String> {
+    let activity = app.state::<Activity>();
     activity.check_idle()?;
-    let data = app.path().app_data_dir();
-    let folder = data.map_err(|error| error.to_string())?.join("matches");
+    let folder = library::folder(app)?;
     let sink: Sink = Box::new(move |message| {
         let _ = messages.send(message);
     });
-    let rules = rules(config.variant_json.as_deref())?;
     let (human_turns, asks) = unbounded_channel();
-    let seat = async |name: &str, seat: crate::config::SeatConfig| {
-        let seat = seat.seat(&rules, &human_turns).await;
+    let seat = async |name: &str, seat: SeatConfig| {
+        let seat = seat.seat(rules, &human_turns).await;
         seat.map_err(|error| format!("{name}: {error}"))
     };
-    let (white_seat, white) = seat("White", config.white).await?;
-    let (black_seat, black) = seat("Black", config.black).await?;
-    let game = Match::new(rules.start(), white_seat, black_seat);
+    let (white_seat, white) = seat("White", white).await?;
+    let (black_seat, black) = seat("Black", black).await?;
+    let mut game = build(white_seat, black_seat)?;
 
     let stopper = game.stopper();
+    let retrier = game.retrier();
+    let humans = app.state::<Humans>();
     let mut inputs = humans.lock();
     activity.run(move || stopper.stop(), run(game, folder, asks, sink))?;
     *inputs = [white, black];
+    *app.state::<Pause>().lock() = Some(retrier);
     Ok(())
 }
 
@@ -122,6 +168,13 @@ pub fn play_move(humans: State<'_, Humans>, color: Color, mv: String) {
 #[tauri::command]
 pub fn resign(humans: State<'_, Humans>, color: Color) {
     humans.send(color, HumanInput::Resign);
+}
+
+#[tauri::command]
+pub fn retry_turn(pause: State<'_, Pause>) {
+    if let Some(retrier) = pause.lock().as_ref() {
+        retrier.retry();
+    }
 }
 
 #[tauri::command]

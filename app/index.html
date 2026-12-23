@@ -43,6 +43,7 @@
           <p id="status" role="status"></p>
           <p id="saved"></p>
           <div class="actions">
+            <button type="button" id="retry" class="primary" hidden>Retry turn</button>
             <button type="button" id="resign">Resign</button>
             <button type="button" id="stop">Stop match</button>
             <button type="button" id="again" class="primary">New match</button>
@@ -53,7 +54,28 @@
       </div>
 
       <section id="library" class="side" data-view="library" hidden aria-label="Saved matches">
-        <h1>Saved matches</h1>
+        <div id="saved-list">
+          <h1>Saved matches</h1>
+          <p id="library-note" role="status"></p>
+          <ol id="saved-matches"></ol>
+        </div>
+        <div id="review" hidden>
+          <header>
+            <h1 id="review-title" tabindex="-1"></h1>
+            <p id="review-result"></p>
+            <div class="actions" role="group" aria-label="Go through the match">
+              <button type="button" id="first">First</button>
+              <button type="button" id="previous">Previous</button>
+              <button type="button" id="next">Next</button>
+              <button type="button" id="last">Last</button>
+            </div>
+            <div class="actions">
+              <button type="button" id="resume" class="primary">Resume match</button>
+              <button type="button" id="leave">Back</button>
+            </div>
+          </header>
+          <ol id="review-sheet" aria-label="Score sheet"></ol>
+        </div>
       </section>
 
       <section id="tournament" class="side" data-view="tournament" hidden aria-label="Tournament">

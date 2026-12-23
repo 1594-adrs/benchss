@@ -1,3 +1,4 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   type Color, type MatchConfig, type MatchEvent, type Message,
   playMove, resign, startMatch, stopMatch,
@@ -5,10 +6,10 @@ import {
 import * as board from "./board";
 import { byId } from "./dom";
 import * as nav from "./nav";
-import { elapsed, orient, showNames, startClock, stopClock } from "./players";
+import { orient, showNames, startClock, stopClock } from "./players";
 import { describeResult } from "./result";
 import { initSetup, showSetup } from "./setup";
-import * as sheet from "./sheet";
+import { makeSheet } from "./sheet";
 
 const COLORS: Color[] = ["White", "Black"];
 const setup = byId("setup");
@@ -18,15 +19,25 @@ const saved = byId("saved");
 const resignButton = byId<HTMLButtonElement>("resign");
 const stopButton = byId<HTMLButtonElement>("stop");
 const againButton = byId<HTMLButtonElement>("again");
+const retryButton = byId<HTMLButtonElement>("retry");
+const sheet = makeSheet(byId("sheet"));
+
+interface SavedMatch {
+  file: string;
+  events: MatchEvent[];
+}
 
 let limits: Record<Color, number | null> = { White: null, Black: null };
 let turn: Color | null = null;
+let opening: SavedMatch | null = null;
+let resuming: SavedMatch | null = null;
 
 function finish(text: string) {
   turn = null;
   status.textContent = text;
   resignButton.hidden = true;
   stopButton.hidden = true;
+  retryButton.hidden = true;
   againButton.hidden = false;
   board.closePromotion();
   board.ask([], () => {});
@@ -43,10 +54,17 @@ function onEvent(event: MatchEvent) {
     startClock(turn, limits[turn]);
     status.textContent = `${turn} to move`;
     resignButton.disabled = true;
+    retryButton.hidden = true;
+  } else if ("Paused" in event) {
+    stopClock();
+    status.textContent = `Paused. ${event.Paused.color} could not play: ${event.Paused.error}`;
+    retryButton.hidden = false;
+  } else if ("Resumed" in event) {
+    showNames(event.Resumed.white, event.Resumed.black);
   } else if ("Moved" in event) {
     board.show(event.Moved.fen, event.Moved.mv);
   }
-  sheet.record(event, elapsed());
+  sheet.record(event);
   if ("Ended" in event) finish(describeResult(event.Ended.result));
 }
 
@@ -71,9 +89,16 @@ function onMessage(message: Message) {
 async function start(config: MatchConfig) {
   const early: Message[] = [];
   let ready = false;
+  const receive = (message: Message) => void (ready ? onMessage(message) : early.push(message));
   nav.lock(true);
   try {
-    await startMatch(config, (message) => (ready ? onMessage(message) : early.push(message)));
+    if (resuming) {
+      const { white, black } = config;
+      const messages = new Channel(receive);
+      await invoke("resume_match", { file: resuming.file, white, black, messages });
+    } else {
+      await startMatch(config, receive);
+    }
   } catch (reason) {
     nav.lock(false);
     throw reason;
@@ -82,11 +107,12 @@ async function start(config: MatchConfig) {
   const humans = COLORS.filter((color) =>
     (color === "White" ? config.white : config.black).player.kind === "human");
   orient(humans.length === 1 && humans[0] === "Black" ? "Black" : "White");
-  sheet.clear();
   saved.textContent = "";
   setup.hidden = true;
   match.hidden = false;
+  sheet.fill(resuming?.events.filter((event) => !("Ended" in event)) ?? []);
   againButton.hidden = true;
+  retryButton.hidden = true;
   stopButton.hidden = false;
   resignButton.hidden = !humans.length;
   ready = true;
@@ -94,14 +120,23 @@ async function start(config: MatchConfig) {
 }
 
 function show() {
+  resuming = opening;
+  opening = null;
   match.hidden = true;
   setup.hidden = false;
-  showNames();
-  showSetup();
+  if (!resuming) showNames();
+  showSetup(!!resuming);
+}
+
+/** Asks who goes on with a stopped match; the board must already show its last position. */
+export function resume(saved: SavedMatch) {
+  opening = saved;
+  nav.open("play");
 }
 
 export function initMatch() {
   stopButton.addEventListener("click", () => void stopMatch());
+  retryButton.addEventListener("click", () => void invoke("retry_turn"));
   resignButton.addEventListener("click", () => {
     if (turn) void resign(turn);
   });

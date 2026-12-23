@@ -1,1 +1,64 @@
-#library { padding: 1.25rem; }
+#saved-list { padding: 1.25rem 0 0; }
+#saved-list h1 { padding: 0 1.25rem 0.9rem; border-bottom: 2px solid var(--ink); }
+#library-note { padding: 0.9rem 1.25rem; overflow-wrap: anywhere; }
+#library-note:empty { display: none; }
+#saved-matches { list-style: none; }
+#saved-matches li { border-bottom: 1px solid var(--rule); }
+#saved-matches button, .unreadable { width: 100%; padding: 0.7rem 1.25rem; }
+#saved-matches button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 1rem;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+}
+#saved-matches button:hover { background: #edf1f4; }
+#saved-matches button:focus-visible { outline-offset: -3px; }
+.side-name, .points { font: 600 1.15rem/1.4 var(--din); }
+.side-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-name::before {
+  content: "";
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.55em;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: #fff;
+}
+.side-name.black::before { background: var(--ink); }
+.points { color: var(--pen); font-variant-numeric: tabular-nums; }
+.outcome, .about { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.outcome { margin-top: 0.25rem; }
+.about { font-size: 0.85rem; color: var(--faded); }
+.unreadable { color: var(--flag); overflow-wrap: anywhere; }
+
+#review { display: flex; flex-direction: column; }
+#review header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 1.25rem;
+  border-bottom: 2px solid var(--ink);
+  overflow-wrap: anywhere;
+}
+#review h1 { outline: none; }
+#review-sheet { position: relative; max-height: 70vh; overflow-y: auto; list-style: none; }
+#review-sheet .head { position: relative; }
+#review-sheet .move button { padding: 0; border: 0; font: inherit; }
+#review-sheet .move button::after { content: ""; position: absolute; inset: -0.45rem -1.25rem; }
+#review-sheet .move button:focus-visible { outline: none; }
+#review-sheet .move button:focus-visible::after { outline: 3px solid var(--pen); outline-offset: -3px; }
+#review-sheet [aria-current] { background: #f3e3ad; }
+
+.note { font-size: 0.9rem; color: var(--faded); overflow-wrap: anywhere; }
+.note.failed { color: var(--flag); }
+p.note { margin: 0.25rem 0 0 2.2rem; }
+li.note { padding: 0.45rem 1.25rem; border-bottom: 1px solid var(--rule); }
+
+@media (min-width: 900px) {
+  #library:has(#review:not([hidden])) { overflow: hidden; }
+  #review { height: 100%; }
+  #review-sheet { flex: 1; min-height: 0; max-height: none; }
+}

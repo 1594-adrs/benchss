@@ -140,3 +140,59 @@ async fn humans_play_correct_mistakes_and_resign() {
         })
     );
 }
+
+#[tokio::test]
+async fn a_stopped_match_goes_on_in_a_new_file() {
+    let folder = std::env::temp_dir().join(format!("benchss-resume-{}", std::process::id()));
+    let rules = rules(None).unwrap();
+    let mut files: Vec<PathBuf> = Vec::new();
+    for moves in [&["f2f3", "e7e5"][..], &["g2g4", "d8h4"]] {
+        let (asks, human_turns) = unbounded_channel();
+        let (sender, mut receiver) = unbounded_channel();
+        let sink: Sink = Box::new(move |message| sender.send(message).unwrap());
+        let human = json!({ "kind": "human" });
+        let config = config(human.clone(), human);
+        let (white, white_inputs) = config.white.seat(&rules, &asks).await.unwrap();
+        let (black, black_inputs) = config.black.seat(&rules, &asks).await.unwrap();
+        let game = match files.first() {
+            Some(path) => {
+                let file = path.file_name().unwrap().to_str().unwrap();
+                let record = library::stopped(&folder, file).unwrap();
+                Match::resume(record, white, black).unwrap()
+            }
+            None => Match::new(rules.start(), white, black),
+        };
+        let stopper = game.stopper();
+        let running = tokio::spawn(run(game, folder.clone(), human_turns, sink));
+        let mut moves = moves.iter();
+        files.push(loop {
+            match receiver.recv().await.unwrap() {
+                Message::YourTurn { color, .. } => match moves.next() {
+                    Some(mv) => {
+                        let inputs = match color {
+                            Color::White => &white_inputs,
+                            Color::Black => &black_inputs,
+                        };
+                        let input = HumanInput::Move((*mv).to_owned());
+                        inputs.as_ref().unwrap().send(input).ok().unwrap();
+                    }
+                    None => stopper.stop(),
+                },
+                Message::Saved { path } => break path,
+                Message::Event { .. } => {}
+                Message::Failed { message } => panic!("{message}"),
+            }
+        });
+        running.await.unwrap();
+    }
+    let read = |path: &PathBuf| -> MatchRecord {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    };
+    let (first, second) = (read(&files[0]), read(&files[1]));
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_ne!(files[0], files[1]);
+    assert_eq!(first.result(), Some(&MatchResult::Stopped));
+    assert_eq!(first.game().unwrap().moves().len(), 2);
+    assert_eq!(second.game().unwrap().moves().len(), 4);
+    assert_eq!(second.result().unwrap().winner(), Some(Color::Black));
+}
