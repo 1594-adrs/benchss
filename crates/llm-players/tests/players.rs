@@ -1,0 +1,476 @@
+use std::collections::VecDeque;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use benchss_arena::{
+    Event, ForfeitReason, Limits, Match, MatchRecord, MatchResult, Player, PlayerError, Seat, Turn,
+    intro, tool_defs,
+};
+use benchss_llm_players::{LlmConfig, LlmError, LlmPlayer, Protocol};
+use benchss_rules::{Color, RuleSet};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+
+const KEY: &str = "sk-secret-123";
+const START: &str = "Game start. Your move.\n";
+const NUDGE: &str = "Call move to finish your turn.";
+
+struct Request {
+    head: String,
+    body: Value,
+}
+
+struct Server {
+    url: String,
+    requests: Arc<Mutex<Vec<Request>>>,
+}
+
+/// Answers each request with the next reply: status, extra header line and body.
+async fn serve(replies: Vec<(u16, &'static str, Value)>) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = requests.clone();
+    tokio::spawn(async move {
+        let mut replies = VecDeque::from(replies);
+        while let Some((status, header, reply)) = replies.pop_front() {
+            let mut stream = BufReader::new(listener.accept().await.unwrap().0);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                stream.read_line(&mut head).await.unwrap();
+            }
+            let head = head.to_lowercase();
+            let length = head.split("content-length: ").nth(1).unwrap();
+            let length = length.lines().next().unwrap().parse().unwrap();
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).await.unwrap();
+            let body = serde_json::from_slice(&body).unwrap();
+            seen.lock().unwrap().push(Request { head, body });
+            let reply = reply.to_string();
+            let answer = format!(
+                "HTTP/1.1 {status} X\r\n{header}connection: close\r\ncontent-length: {}\r\n\r\n{reply}",
+                reply.len()
+            );
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    Server { url, requests }
+}
+
+struct Black(VecDeque<&'static str>);
+
+impl Player for Black {
+    fn name(&self) -> &str {
+        "black"
+    }
+
+    fn take_turn<'a>(
+        &'a mut self,
+        turn: &'a mut Turn<'_>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), PlayerError>> + Send + 'a>> {
+        if let Some(mv) = self.0.pop_front() {
+            turn.play(mv.parse().unwrap()).unwrap();
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn config(protocol: Protocol, url: &str) -> LlmConfig {
+    LlmConfig {
+        protocol,
+        base_url: url.into(),
+        model: "test-model".into(),
+        api_key: Some(KEY.into()),
+        effort: None,
+        keep_history: true,
+    }
+}
+
+async fn play(config: LlmConfig, black: &[&'static str]) -> MatchRecord {
+    let rules = RuleSet::standard();
+    let white = Seat {
+        player: Box::new(LlmPlayer::new(config, rules.clone()).unwrap()),
+        limits: Limits::default(),
+    };
+    let black = Seat {
+        player: Box::new(Black(black.iter().copied().collect())),
+        limits: Limits::default(),
+    };
+    Match::new(rules.start(), white, black).run().await
+}
+
+fn standard_intro() -> String {
+    intro(&RuleSet::standard(), Color::White, &Limits::default())
+}
+
+fn calls(record: &MatchRecord) -> Vec<(&str, &str)> {
+    record
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::ToolCalled { name, args, .. } => Some((name.as_str(), args.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn said(record: &MatchRecord) -> Vec<&str> {
+    record
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Said { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn error(record: &MatchRecord) -> &str {
+    match record.result() {
+        Some(MatchResult::Forfeit {
+            loser: Color::White,
+            reason: ForfeitReason::PlayerError(message),
+        }) => message,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn no_move(loser: Color) -> MatchResult {
+    MatchResult::Forfeit {
+        loser,
+        reason: ForfeitReason::NoMove,
+    }
+}
+
+fn claude(stop: &str, content: Value) -> (u16, &'static str, Value) {
+    (200, "", json!({ "stop_reason": stop, "content": content }))
+}
+
+fn claude_move(mv: &str) -> (u16, &'static str, Value) {
+    claude(
+        "tool_use",
+        json!([{ "type": "tool_use", "id": "m", "name": "move", "input": { "move": mv } }]),
+    )
+}
+
+fn chat(finish: &str, message: Value) -> (u16, &'static str, Value) {
+    let choices = json!([{ "finish_reason": finish, "message": message }]);
+    (200, "", json!({ "choices": choices }))
+}
+
+fn chat_call(id: &str, name: &str, args: &str) -> Value {
+    json!({ "id": id, "type": "function", "function": { "name": name, "arguments": args } })
+}
+
+#[tokio::test]
+async fn anthropic_turns_continue_one_conversation() {
+    let first = json!([
+        { "type": "thinking", "thinking": "Center.", "signature": "abc==" },
+        { "type": "text", "text": "Looking." },
+        { "type": "tool_use", "id": "a", "name": "legal_moves", "input": { "from": "e2" } },
+        { "type": "tool_use", "id": "b", "name": "simulate", "input": { "moves": "e2e5" } },
+    ]);
+    let server = serve(vec![
+        claude("tool_use", first.clone()),
+        claude_move("e2e4"),
+        claude_move("g1f3"),
+    ])
+    .await;
+    let mut config = config(Protocol::Anthropic, &server.url);
+    config.effort = Some("low".into());
+    let record = play(config, &["e7e5"]).await;
+    assert_eq!(record.result(), Some(&no_move(Color::Black)));
+    assert_eq!(said(&record), ["Center.", "Looking."]);
+    assert_eq!(
+        calls(&record),
+        [
+            ("legal_moves", r#"{"from":"e2"}"#),
+            ("simulate", r#"{"moves":"e2e5"}"#),
+            ("move", r#"{"move":"e2e4"}"#),
+            ("move", r#"{"move":"g1f3"}"#),
+        ]
+    );
+
+    let requests = server.requests.lock().unwrap();
+    assert!(requests[0].head.starts_with("post /v1/messages "));
+    assert!(requests[0].head.contains(&format!("x-api-key: {KEY}\r\n")));
+    assert!(
+        requests[0]
+            .head
+            .contains("anthropic-version: 2026-10-21\r\n")
+    );
+    let tools: Vec<Value> = tool_defs()
+        .iter()
+        .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.parameters }))
+        .collect();
+    let prompt = requests[0].body["messages"][0]["content"][0]["text"].clone();
+    assert!(prompt.as_str().unwrap().starts_with(START));
+    let opening = json!({ "role": "user", "content": [{ "type": "text", "text": prompt }] });
+    assert_eq!(
+        requests[0].body,
+        json!({
+            "model": "test-model",
+            "max_tokens": 16000,
+            "cache_control": { "type": "ephemeral" },
+            "output_config": { "effort": "low" },
+            "thinking": { "type": "adaptive", "display": "summarized" },
+            "system": standard_intro(),
+            "tools": tools,
+            "messages": [opening],
+        })
+    );
+    assert_eq!(
+        requests[1].body["messages"],
+        json!([
+            opening,
+            { "role": "assistant", "content": first },
+            { "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "a", "content": "e2e3 e2e4" },
+                { "type": "tool_result", "tool_use_id": "b", "content": "error: step 1: e2e5 is illegal." },
+            ] },
+        ])
+    );
+    let third = requests[2].body["messages"].as_array().unwrap();
+    let second = requests[1].body["messages"].as_array().unwrap();
+    assert_eq!(third[..3], second[..]);
+    assert_eq!(third.len(), 5);
+    assert_eq!(third[4]["content"][0]["content"], "ok");
+    let prompt = third[4]["content"][1]["text"].as_str().unwrap();
+    assert!(prompt.starts_with("Opponent played e7e5. Your move.\n"));
+}
+
+#[tokio::test]
+async fn without_history_each_turn_starts_over() {
+    let server = serve(vec![claude_move("e2e4"), claude_move("g1f3")]).await;
+    let mut config = config(Protocol::Anthropic, &server.url);
+    config.keep_history = false;
+    play(config, &["e7e5"]).await;
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests[1].body["messages"].as_array().unwrap().len(), 1);
+    assert!(requests[1].body.get("thinking").is_none());
+    assert!(requests[1].body.get("output_config").is_none());
+}
+
+#[tokio::test]
+async fn openai_turn_with_unreadable_arguments() {
+    let calls_sent = json!([
+        chat_call("a", "board", ""),
+        chat_call("b", "simulate", "{oops"),
+    ]);
+    let server = serve(vec![
+        chat(
+            "tool_calls",
+            json!({
+                "role": "assistant", "content": null, "refusal": null,
+                "reasoning_content": "Hmm.", "tool_calls": calls_sent,
+            }),
+        ),
+        chat(
+            "stop",
+            json!({ "content": "Go.", "tool_calls": [chat_call("c", "move", r#"{"move":"e2e4"}"#)] }),
+        ),
+    ])
+    .await;
+    let mut config = config(Protocol::OpenAi, &format!("{}/v1/", server.url));
+    config.effort = Some("high".into());
+    let record = play(config, &[]).await;
+    assert_eq!(record.result(), Some(&no_move(Color::Black)));
+    assert_eq!(said(&record), ["Hmm.", "Go."]);
+    assert_eq!(
+        calls(&record),
+        [
+            ("board", "null"),
+            ("simulate", "null"),
+            ("move", r#"{"move":"e2e4"}"#)
+        ]
+    );
+    let requests = server.requests.lock().unwrap();
+    assert!(requests[0].head.starts_with("post /v1/chat/completions "));
+    assert!(
+        requests[0]
+            .head
+            .contains(&format!("authorization: bearer {KEY}\r\n"))
+    );
+    let tools: Vec<Value> = tool_defs()
+        .iter()
+        .map(|t| json!({ "type": "function", "function": t }))
+        .collect();
+    let messages = &requests[1].body["messages"];
+    let board = messages[3]["content"].as_str().unwrap();
+    assert_eq!(messages[1]["content"], format!("{START}{board}"));
+    assert_eq!(
+        requests[1].body,
+        json!({
+            "model": "test-model",
+            "reasoning_effort": "high",
+            "tools": tools,
+            "messages": [
+                { "role": "system", "content": standard_intro() },
+                { "role": "user", "content": messages[1]["content"] },
+                { "role": "assistant", "content": "", "reasoning_content": "Hmm.", "tool_calls": calls_sent },
+                { "role": "tool", "tool_call_id": "a", "content": board },
+                { "role": "tool", "tool_call_id": "b", "content": "error: simulate needs moves as text, e.g. e2e4 e7e5." },
+            ],
+        })
+    );
+}
+
+#[tokio::test]
+async fn text_protocol_reads_the_last_line() {
+    let say = |text: &str| chat("stop", json!({ "role": "assistant", "content": text }));
+    let server = serve(vec![
+        say("I will look.\n**legal_moves e2**\n"),
+        say("I like the center."),
+        say("```\nMove e2e4\n```"),
+        say("move g1f3"),
+    ])
+    .await;
+    let record = play(config(Protocol::Text, &server.url), &["e7e5"]).await;
+    assert_eq!(record.result(), Some(&no_move(Color::Black)));
+    assert_eq!(
+        calls(&record),
+        [
+            ("legal_moves", r#"{"from":"e2"}"#),
+            ("i", r#"{"move":"like the center."}"#),
+            ("move", r#"{"move":"e2e4"}"#),
+            ("move", r#"{"move":"g1f3"}"#),
+        ]
+    );
+    let requests = server.requests.lock().unwrap();
+    assert!(requests[0].body.get("tools").is_none());
+    assert_eq!(
+        requests[0].body["messages"][0]["content"],
+        format!(
+            "{}\nYou have no tool calling. End every reply with one line holding one command:\nboard\nlegal_moves\nlegal_moves e2\nsimulate e2e4 e7e5\nmove e2e4",
+            standard_intro()
+        )
+    );
+    let messages = requests[3].body["messages"].as_array().unwrap();
+    let roles: Vec<&str> = messages[1..]
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+            "user"
+        ]
+    );
+    assert_eq!(messages[3]["content"], "e2e3 e2e4");
+    let last = messages[7]["content"].as_str().unwrap();
+    assert!(last.starts_with("ok\nOpponent played e7e5. Your move.\n"));
+}
+
+#[tokio::test]
+async fn three_replies_without_a_call_lose_the_turn() {
+    let talk = || claude("end_turn", json!([{ "type": "text", "text": "Hm" }]));
+    let server = serve(vec![talk(), talk(), talk()]).await;
+    let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
+    assert_eq!(record.result(), Some(&no_move(Color::White)));
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        requests[2].body["messages"][4]["content"],
+        json!([{ "type": "text", "text": NUDGE }])
+    );
+}
+
+#[tokio::test]
+async fn abnormal_stops_are_errors() {
+    let partial = json!([{ "type": "tool_use", "id": "m", "name": "move", "input": {} }]);
+    for (protocol, reply, expected) in [
+        (
+            Protocol::Anthropic,
+            claude("refusal", json!([])),
+            "the model stopped: refusal",
+        ),
+        (
+            Protocol::Anthropic,
+            claude("max_tokens", partial),
+            "the model stopped: max_tokens",
+        ),
+        (
+            Protocol::Anthropic,
+            claude("end_turn", json!([])),
+            "the model sent an empty reply",
+        ),
+        (
+            Protocol::OpenAi,
+            chat("length", json!({ "content": "" })),
+            "the model stopped: length",
+        ),
+        (
+            Protocol::OpenAi,
+            (200, "", json!({})),
+            "the server sent no message",
+        ),
+    ] {
+        let server = serve(vec![reply]).await;
+        let record = play(config(protocol, &server.url), &[]).await;
+        assert_eq!(error(&record), expected);
+        assert!(calls(&record).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_key_is_not_retried_nor_leaked() {
+    let message = format!("bad key {KEY}");
+    let server = serve(vec![
+        (401, "", json!({ "error": { "message": message } })),
+        claude_move("e2e4"),
+    ])
+    .await;
+    let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
+    assert_eq!(error(&record), "401 Unauthorized: bad key ***");
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    assert!(!serde_json::to_string(&record).unwrap().contains(KEY));
+}
+
+#[tokio::test]
+async fn redirects_are_not_followed() {
+    let server = serve(vec![
+        (307, "location: /elsewhere\r\n", json!("moved")),
+        claude_move("e2e4"),
+    ])
+    .await;
+    let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
+    assert!(error(&record).starts_with("307 "));
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn busy_servers_are_retried() {
+    let busy = |header| (429, header, json!({ "error": "busy" }));
+    let server = serve(vec![busy("retry-after: 0\r\n"), claude_move("e2e4")]).await;
+    let started = Instant::now();
+    let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
+    assert_eq!(record.result(), Some(&no_move(Color::Black)));
+    assert!(started.elapsed().as_millis() < 900);
+
+    let server = serve((0..6).map(|_| busy("retry-after: 0\r\n")).collect()).await;
+    let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
+    assert_eq!(error(&record), "429 Too Many Requests: busy");
+    assert_eq!(server.requests.lock().unwrap().len(), 5);
+}
+
+#[test]
+fn bad_configurations_are_rejected() {
+    let new = |config| LlmPlayer::new(config, RuleSet::standard()).err().unwrap();
+    for url in ["", "api.openai.com", "file:///etc"] {
+        assert!(matches!(
+            new(config(Protocol::OpenAi, url)),
+            LlmError::InvalidUrl(_)
+        ));
+    }
+    let mut bad_key = config(Protocol::OpenAi, "http://localhost");
+    bad_key.api_key = Some("a\nb".into());
+    assert!(matches!(new(bad_key), LlmError::InvalidKey));
+}
