@@ -155,7 +155,7 @@ fn anthropic_reply(response: &Value) -> Result<Reply, PlayerError> {
     let runs_tools = match stop.as_str() {
         "tool_use" => true,
         "end_turn" => false,
-        _ => return Err(PlayerError(format!("the model stopped: {stop}"))),
+        _ => return Err(PlayerError::new(format!("the model stopped: {stop}"))),
     };
     let blocks = response["content"].as_array().cloned().unwrap_or_default();
     let mut said = Vec::new();
@@ -185,10 +185,10 @@ fn chat_message(response: &Value) -> Result<(Value, Vec<String>), PlayerError> {
     let Some(received) = choice["message"].as_object() else {
         let reason = response["error"]["message"].as_str();
         let reason = reason.unwrap_or("the server sent no message");
-        return Err(PlayerError(reason.to_owned()));
+        return Err(PlayerError::technical(reason));
     };
     if let Some(stop @ ("length" | "content_filter")) = choice["finish_reason"].as_str() {
-        return Err(PlayerError(format!("the model stopped: {stop}")));
+        return Err(PlayerError::new(format!("the model stopped: {stop}")));
     }
     let mut message = Map::new();
     message.insert("role".to_owned(), json!("assistant"));

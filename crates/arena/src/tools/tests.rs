@@ -379,8 +379,8 @@ fn last_allowed_call_can_move() {
     assert_eq!(setup.game.moves().len(), 1);
 }
 
-#[test]
-fn move_tool_is_tolerant_and_emits_in_order() {
+#[tokio::test(start_paused = true)]
+async fn move_tool_is_tolerant_and_emits_in_order() {
     let mut setup = Setup::new("e2e4 d7d5 e4d5 c7c6 d5c6 g8f6 c6b7 e7e6");
     let mut turn = setup.turn(Limits::default());
     let args = json!({ "move": "  B7A8Q ", "why": "free rook" });
@@ -399,13 +399,14 @@ fn move_tool_is_tolerant_and_emits_in_order() {
                 color: Color::White,
                 mv: "b7a8q".into(),
                 fen,
+                ms: Some(0),
             },
         ]
     );
 }
 
-#[test]
-fn play_spends_no_tool_call() {
+#[tokio::test(start_paused = true)]
+async fn play_spends_no_tool_call() {
     let mut setup = Setup::new("");
     let before = setup.snapshot();
     let mut turn = setup.turn(limits(10, 1));
@@ -429,6 +430,7 @@ fn play_spends_no_tool_call() {
                 color: Color::White,
                 mv: "e2e4".into(),
                 fen: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1".into(),
+                ms: Some(0),
             },
         ]
     );

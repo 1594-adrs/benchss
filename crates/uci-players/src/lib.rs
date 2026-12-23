@@ -7,11 +7,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use benchss_arena::{Player, PlayerError, Turn};
-use benchss_rules::{Move, RuleSet};
+use benchss_rules::{Game, Move, RuleSet};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
@@ -66,19 +67,21 @@ pub enum UciError {
 #[derive(Debug)]
 pub struct UciPlayer {
     name: String,
-    search: Search,
+    config: UciConfig,
+    rules: Arc<RuleSet>,
     engine: Engine,
+    exited: bool,
 }
 
 impl UciPlayer {
     /// Runs the engine and prepares it for a match with `rules`.
-    pub async fn start(config: UciConfig, rules: &RuleSet) -> Result<UciPlayer, UciError> {
+    pub async fn start(config: UciConfig, rules: &Arc<RuleSet>) -> Result<UciPlayer, UciError> {
         tokio::time::timeout(HANDSHAKE_TIME, UciPlayer::handshake(config, rules))
             .await
             .unwrap_or(Err(UciError::HandshakeTimeout))
     }
 
-    async fn handshake(config: UciConfig, rules: &RuleSet) -> Result<UciPlayer, UciError> {
+    async fn handshake(config: UciConfig, rules: &Arc<RuleSet>) -> Result<UciPlayer, UciError> {
         let folder = needs_variant_file(rules).then(std::env::temp_dir);
         let mut engine = Engine::spawn(&config.path, folder.as_deref())?;
         engine.send("uci").await?;
@@ -143,36 +146,24 @@ impl UciPlayer {
         });
         Ok(UciPlayer {
             name,
-            search: config.search,
+            config,
+            rules: rules.clone(),
             engine,
+            exited: false,
         })
     }
 
     async fn play(&mut self, turn: &mut Turn<'_>) -> Result<(), PlayerError> {
-        let error = |error: UciError| PlayerError(error.to_string());
-        let game = turn.game();
-        let mut position = format!("position fen {}", game.start().to_fen());
-        if !game.moves().is_empty() {
-            position.push_str(" moves");
-            for mv in game.moves() {
-                position.push_str(&format!(" {mv}"));
-            }
+        let technical = |error: UciError| PlayerError::technical(error.to_string());
+        if self.exited {
+            let start = UciPlayer::start(self.config.clone(), &self.rules);
+            *self = start.await.map_err(technical)?;
         }
-        self.engine.send(&position).await.map_err(error)?;
-        let go = match self.search {
-            Search::MoveTime(time) => format!("go movetime {}", time.as_millis()),
-            Search::Depth(depth) => format!("go depth {depth}"),
-            Search::Nodes(nodes) => format!("go nodes {nodes}"),
-        };
-        self.engine.send(&go).await.map_err(error)?;
-
-        let mut info = None;
-        let best = loop {
-            let line = self.engine.line().await.map_err(error)?;
-            if line.starts_with("info ") && line.contains(" score ") {
-                info = Some(line);
-            } else if let Some(best) = line.strip_prefix("bestmove") {
-                break best.split_whitespace().next().unwrap_or("").to_owned();
+        let (best, info) = match self.search(turn.game()).await {
+            Ok(answer) => answer,
+            Err(error) => {
+                self.exited = true;
+                return Err(technical(error));
             }
         };
         if let Some(info) = info {
@@ -180,9 +171,39 @@ impl UciPlayer {
         }
         let mv: Move = best
             .parse()
-            .map_err(|_| PlayerError(format!("the engine answered bestmove {best}")))?;
-        turn.play(mv)
-            .map_err(|error| PlayerError(format!("the engine answered bestmove {best}: {error}")))
+            .map_err(|_| PlayerError::new(format!("the engine answered bestmove {best}")))?;
+        turn.play(mv).map_err(|error| {
+            PlayerError::new(format!("the engine answered bestmove {best}: {error}"))
+        })
+    }
+
+    /// The engine's move and its last scored `info` line.
+    async fn search(&mut self, game: &Game) -> Result<(String, Option<String>), UciError> {
+        let mut position = format!("position fen {}", game.start().to_fen());
+        if !game.moves().is_empty() {
+            position.push_str(" moves");
+            for mv in game.moves() {
+                position.push_str(&format!(" {mv}"));
+            }
+        }
+        self.engine.send(&position).await?;
+        let go = match self.config.search {
+            Search::MoveTime(time) => format!("go movetime {}", time.as_millis()),
+            Search::Depth(depth) => format!("go depth {depth}"),
+            Search::Nodes(nodes) => format!("go nodes {nodes}"),
+        };
+        self.engine.send(&go).await?;
+
+        let mut info = None;
+        loop {
+            let line = self.engine.line().await?;
+            if line.starts_with("info ") && line.contains(" score ") {
+                info = Some(line);
+            } else if let Some(best) = line.strip_prefix("bestmove") {
+                let best = best.split_whitespace().next().unwrap_or("");
+                return Ok((best.to_owned(), info));
+            }
+        }
     }
 }
 

@@ -27,7 +27,7 @@ impl HumanPlayer {
         // Clicks left over from the previous turn must not play this one.
         while let Ok(input) = self.inputs.try_recv() {
             if let HumanInput::Resign = input {
-                return Err(PlayerError("resigned".to_owned()));
+                return Err(PlayerError::new("resigned"));
             }
         }
         loop {
@@ -42,7 +42,7 @@ impl HumanPlayer {
                         return Ok(());
                     }
                 }
-                Some(HumanInput::Resign) | None => return Err(PlayerError("resigned".to_owned())),
+                Some(HumanInput::Resign) | None => return Err(PlayerError::new("resigned")),
             }
         }
     }

@@ -1,8 +1,8 @@
 use benchss_rules::{Color, Game, Outcome, Position};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::timeout;
 
-use crate::event::{Event, ForfeitReason, MatchRecord, MatchResult, Recorder};
+use crate::event::{Event, ForfeitReason, MatchRecord, MatchResult, RecordError, Recorder};
 use crate::player::Player;
 use crate::tools::{Limits, Turn};
 
@@ -27,6 +27,17 @@ impl Stopper {
     }
 }
 
+/// Starts the turn again after a technical failure paused the match.
+#[derive(Clone, Debug)]
+pub struct Retrier(mpsc::UnboundedSender<()>);
+
+impl Retrier {
+    /// Ends the pause with a new turn, with its full time and limits; does nothing outside a pause.
+    pub fn retry(&self) {
+        let _ = self.0.send(());
+    }
+}
+
 /// A match between two players, ready to run.
 pub struct Match {
     game: Game,
@@ -34,18 +45,48 @@ pub struct Match {
     black: Seat,
     recorder: Recorder,
     stop: watch::Sender<bool>,
+    retries: Option<mpsc::UnboundedReceiver<()>>,
+    resumed: bool,
 }
 
 impl Match {
     /// A match from `start`.
     pub fn new(start: Position, white: Seat, black: Seat) -> Match {
+        Match::with_game(Game::new(start), white, black)
+    }
+
+    /// A stopped match, ready to go on from its last position. Its record keeps the old events.
+    pub fn resume(mut record: MatchRecord, white: Seat, black: Seat) -> Result<Match, RecordError> {
+        if !matches!(record.result(), None | Some(MatchResult::Stopped)) {
+            return Err(RecordError::Finished);
+        }
+        let mut resumed = Match::with_game(record.game()?, white, black);
+        record
+            .events
+            .retain(|event| !matches!(event, Event::Ended { .. }));
+        resumed.recorder.events = record.events;
+        resumed.resumed = true;
+        Ok(resumed)
+    }
+
+    fn with_game(game: Game, white: Seat, black: Seat) -> Match {
         Match {
-            game: Game::new(start),
+            game,
             white,
             black,
             recorder: Recorder::new(EVENT_CAPACITY),
             stop: watch::Sender::new(false),
+            retries: None,
+            resumed: false,
         }
+    }
+
+    /// Makes technical failures pause the match instead of ending it, and returns the handle to
+    /// retry. Once every clone of the last handle is dropped, they end it again.
+    pub fn retrier(&mut self) -> Retrier {
+        let (sender, retries) = mpsc::unbounded_channel();
+        self.retries = Some(retries);
+        Retrier(sender)
     }
 
     /// The live event stream. Subscribe before `run`; a receiver that falls more than 1024 events
@@ -61,13 +102,19 @@ impl Match {
 
     /// Plays the match to its end and returns the full record.
     pub async fn run(mut self) -> MatchRecord {
+        let white = self.white.player.name().to_owned();
+        let black = self.black.player.name().to_owned();
         let rules = self.game.position().rules();
-        self.recorder.emit(Event::Started {
-            variant: rules.name().to_owned(),
-            variant_json: rules.to_json(),
-            start_fen: self.game.start().to_fen(),
-            white: self.white.player.name().to_owned(),
-            black: self.black.player.name().to_owned(),
+        self.recorder.emit(if self.resumed {
+            Event::Resumed { white, black }
+        } else {
+            Event::Started {
+                variant: rules.name().to_owned(),
+                variant_json: rules.to_json(),
+                start_fen: self.game.start().to_fen(),
+                white,
+                black,
+            }
         });
         let result = self.play().await;
         self.recorder.emit(Event::Ended { result });
@@ -116,7 +163,7 @@ impl Match {
             }
             if turn.moved() {
                 if let Some(Err(error)) = taken {
-                    turn.say(&error.0);
+                    turn.say(&error.message);
                 }
                 continue;
             }
@@ -125,7 +172,27 @@ impl Match {
             } else {
                 match taken {
                     None => ForfeitReason::Timeout,
-                    Some(Err(error)) => ForfeitReason::PlayerError(error.0),
+                    Some(Err(error)) => {
+                        if error.technical
+                            && let Some(retries) = &mut self.retries
+                        {
+                            while retries.try_recv().is_ok() {}
+                            self.recorder.emit(Event::Paused {
+                                color,
+                                error: error.message.clone(),
+                            });
+                            tokio::select! {
+                                biased;
+                                _ = async { stop.wait_for(|&stopped| stopped).await.is_ok() } => {
+                                    return MatchResult::Stopped;
+                                }
+                                retry = retries.recv() => if retry.is_some() {
+                                    continue;
+                                }
+                            }
+                        }
+                        ForfeitReason::PlayerError(error.message)
+                    }
                     Some(Ok(())) => ForfeitReason::NoMove,
                 }
             };

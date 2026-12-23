@@ -4,10 +4,10 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use benchss_arena::{
-    Event, ForfeitReason, Limits, Match, MatchRecord, MatchResult, Player, PlayerError, Seat,
-    Stopper, Turn, TurnError,
+    Event, ForfeitReason, Limits, Match, MatchRecord, MatchResult, Player, PlayerError,
+    RecordError, Retrier, Seat, Stopper, Turn, TurnError,
 };
-use benchss_rules::{Color, Game, Position, RuleSet};
+use benchss_rules::{Color, Position, RuleSet};
 use serde_json::{Value, json};
 
 type TurnFuture<'a> = Pin<Box<dyn Future<Output = Result<(), PlayerError>> + Send + 'a>>;
@@ -19,6 +19,7 @@ enum Act {
     Stop(Arc<OnceLock<Stopper>>),
     Wait,
     Fail(&'static str),
+    Break(&'static str),
 }
 
 struct Script {
@@ -43,7 +44,8 @@ impl Player for Script {
                     Act::Say(text) => turn.say(text),
                     Act::Stop(stopper) => stopper.get().unwrap().stop(),
                     Act::Wait => std::future::pending().await,
-                    Act::Fail(message) => return Err(PlayerError(message.into())),
+                    Act::Fail(message) => return Err(PlayerError::new(message)),
+                    Act::Break(message) => return Err(PlayerError::technical(message)),
                 }
             }
             Ok(())
@@ -135,7 +137,7 @@ async fn scholars_mate_by_both_paths() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn events_are_exact_and_reach_subscribers() {
     let game = standard(
         vec![
@@ -156,6 +158,7 @@ async fn events_are_exact_and_reach_subscribers() {
         color,
         mv: mv.into(),
         fen: fen.into(),
+        ms: Some(0),
     };
     let turn = |color, ply| Event::TurnStarted { color, ply };
     assert_eq!(
@@ -309,6 +312,246 @@ async fn a_player_error_forfeits_with_its_message() {
     );
 }
 
+/// Plays a match and answers each pause with `on_pause`.
+async fn play_with_pauses(mut game: Match, on_pause: fn(&Retrier, &Stopper)) -> MatchRecord {
+    let (retrier, stopper) = (game.retrier(), game.stopper());
+    retrier.retry();
+    let mut events = game.events();
+    let running = tokio::spawn(game.run());
+    while let Ok(event) = events.recv().await {
+        if matches!(event, Event::Paused { .. }) {
+            on_pause(&retrier, &stopper);
+        }
+    }
+    running.await.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_technical_error_pauses_until_a_retry() {
+    let limits = Limits {
+        simulations: 0,
+        tool_calls: 2,
+        turn_time: Some(Duration::from_secs(1)),
+    };
+    let board = || Act::Call("board", json!({}));
+    let turns = vec![
+        vec![board(), Act::Break("down")],
+        vec![board(), Act::Break("still down")],
+        vec![board(), call_move("e2e4")],
+    ];
+    let game = Match::new(
+        RuleSet::standard().start(),
+        seat("w", limits, turns),
+        seat("b", UNTIMED, vec![vec![Act::Fail("resigned")]]),
+    );
+    let record = play_with_pauses(game, |retrier, _| {
+        let retrier = retrier.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            retrier.retry();
+        });
+    })
+    .await;
+    let kept: Vec<&Event> = record
+        .events
+        .iter()
+        .filter(|event| !matches!(event, Event::ToolCalled { .. } | Event::Started { .. }))
+        .collect();
+    let turn = |color, ply| Event::TurnStarted { color, ply };
+    let paused = |error: &str| Event::Paused {
+        color: Color::White,
+        error: error.into(),
+    };
+    assert_eq!(
+        kept,
+        [
+            &turn(Color::White, 0),
+            &paused("down"),
+            &turn(Color::White, 0),
+            &paused("still down"),
+            &turn(Color::White, 0),
+            &Event::Moved {
+                color: Color::White,
+                mv: "e2e4".into(),
+                fen: "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1".into(),
+                ms: Some(0),
+            },
+            &turn(Color::Black, 1),
+            &Event::Ended {
+                result: forfeit(Color::Black, ForfeitReason::PlayerError("resigned".into())),
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_pause_ends_by_stopping_or_without_retriers() {
+    let broken = || standard(vec![vec![Act::Break("down")]], vec![]);
+    let record = play_with_pauses(broken(), |_, stopper| stopper.stop()).await;
+    assert_eq!(record.result(), Some(&MatchResult::Stopped));
+
+    let lost = forfeit(Color::White, ForfeitReason::PlayerError("down".into()));
+    let mut game = broken();
+    drop(game.retrier());
+    assert_eq!(game.run().await.result(), Some(&lost));
+
+    let record = broken().run().await;
+    assert_eq!(record.result(), Some(&lost));
+    assert!(
+        !record
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::Paused { .. }))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_player_does_wrong_never_pauses() {
+    let limits = Limits {
+        simulations: 0,
+        tool_calls: 1,
+        turn_time: Some(Duration::from_secs(1)),
+    };
+    for (acts, reason) in [
+        (vec![], ForfeitReason::NoMove),
+        (vec![Act::Wait], ForfeitReason::Timeout),
+        (
+            vec![Act::Call("board", json!({})), Act::Break("down")],
+            ForfeitReason::ToolCalls,
+        ),
+        (
+            vec![Act::Fail("refused")],
+            ForfeitReason::PlayerError("refused".into()),
+        ),
+    ] {
+        let white = seat("w", limits, vec![acts]);
+        let game = Match::new(
+            RuleSet::standard().start(),
+            white,
+            seat("b", UNTIMED, vec![]),
+        );
+        let record = play_with_pauses(game, |_, _| panic!("paused")).await;
+        assert_eq!(record.result(), Some(&forfeit(Color::White, reason)));
+    }
+}
+
+fn plays(moves: &[&'static str]) -> Vec<Vec<Act>> {
+    moves.iter().map(|mv| vec![Act::Play(mv)]).collect()
+}
+
+async fn stopped_after(white: &[&'static str], black: &[&'static str]) -> MatchRecord {
+    let stopper = Arc::new(OnceLock::new());
+    let mut white = plays(white);
+    white.push(vec![Act::Stop(stopper.clone()), Act::Wait]);
+    let game = standard(white, plays(black));
+    stopper.set(game.stopper()).unwrap();
+    let json = serde_json::to_string(&game.run().await).unwrap();
+    serde_json::from_str(&json).unwrap()
+}
+
+#[tokio::test]
+async fn a_stopped_match_resumes_and_keeps_its_whole_record() {
+    let old = stopped_after(&["e2e4", "f1c4"], &["e7e5", "b8c6"]).await;
+    let game = Match::resume(
+        old.clone(),
+        seat("new white", UNTIMED, plays(&["d1h5", "h5f7"])),
+        seat("new black", UNTIMED, plays(&["g8f6"])),
+    )
+    .unwrap();
+    let mut events = game.events();
+    let record = game.run().await;
+    let resumed = Event::Resumed {
+        white: "new white".into(),
+        black: "new black".into(),
+    };
+    assert_eq!(events.recv().await.unwrap(), resumed);
+    let kept = old.events.len() - 1;
+    assert_eq!(record.events[..kept], old.events[..kept]);
+    assert_eq!(record.events[kept], resumed);
+    assert_eq!(
+        record.events[kept + 1],
+        Event::TurnStarted {
+            color: Color::White,
+            ply: 4,
+        }
+    );
+    assert_eq!(record.result().unwrap().winner(), Some(Color::White));
+    assert_eq!(record.game().unwrap().moves().len(), 7);
+}
+
+#[tokio::test]
+async fn a_repetition_counts_the_moves_before_resuming() {
+    let old = stopped_after(&["g1f3", "f3g1"], &["g8f6", "f6g8"]).await;
+    let game = Match::resume(
+        old,
+        seat("w", UNTIMED, plays(&["g1f3", "f3g1"])),
+        seat("b", UNTIMED, plays(&["g8f6", "f6g8"])),
+    );
+    let record = game.unwrap().run().await;
+    let draw = MatchResult::Rules {
+        outcome: "repetition".into(),
+        winner: None,
+    };
+    assert_eq!(record.result(), Some(&draw));
+}
+
+#[test]
+fn records_are_checked_before_resuming() {
+    let start = RuleSet::standard();
+    let record = |fen: &str, variant: &str, mv: &str, result: Value| -> MatchRecord {
+        serde_json::from_value(json!({ "events": [
+            { "Started": { "variant": "standard", "variant_json": variant, "start_fen": fen,
+                "white": "w", "black": "b" } },
+            { "Moved": { "color": "White", "mv": mv, "fen": "" } },
+            { "Ended": { "result": result } },
+        ] }))
+        .unwrap()
+    };
+    let resume = |record| {
+        Match::resume(
+            record,
+            seat("w", UNTIMED, vec![]),
+            seat("b", UNTIMED, vec![]),
+        )
+    };
+    let (fen, variant) = (start.start().to_fen(), start.to_json());
+    let stopped = json!("Stopped");
+
+    let old_version = record(&fen, &variant, "e2e4", stopped.clone());
+    assert!(matches!(
+        old_version.events[1],
+        Event::Moved { ms: None, .. }
+    ));
+    assert!(resume(old_version).is_ok());
+
+    let lost = json!({ "Forfeit": { "loser": "White", "reason": "Timeout" } });
+    let error = |record| resume(record).err().unwrap();
+    assert!(matches!(
+        error(record(&fen, &variant, "e2e4", lost)),
+        RecordError::Finished
+    ));
+    assert!(matches!(
+        error(record(&fen, &variant, "e2e5", stopped.clone())),
+        RecordError::Move(_)
+    ));
+    assert!(matches!(
+        error(record(&fen, &variant, "hello", stopped.clone())),
+        RecordError::Move(_)
+    ));
+    assert!(matches!(
+        error(record("8/8", &variant, "e2e4", stopped.clone())),
+        RecordError::Fen(_)
+    ));
+    assert!(matches!(
+        error(record(&fen, "{}", "e2e4", stopped)),
+        RecordError::Variant(_)
+    ));
+    assert!(matches!(
+        error(MatchRecord { events: vec![] }),
+        RecordError::NoStart
+    ));
+}
+
 #[tokio::test]
 async fn returning_without_a_move_forfeits() {
     let record = first_turn(UNTIMED, vec![]).await;
@@ -454,7 +697,7 @@ impl Player for RandomPlayer {
                 turn.call("move", &json!({ "move": mv.to_string() }));
             } else {
                 turn.play(mv)
-                    .map_err(|error: TurnError| PlayerError(error.to_string()))?;
+                    .map_err(|error: TurnError| PlayerError::new(error.to_string()))?;
             }
             Ok(())
         })
@@ -472,23 +715,11 @@ async fn play_and_replay(rules: Arc<RuleSet>, seed: u64) -> String {
     let Some(MatchResult::Rules { outcome, .. }) = record.result() else {
         panic!("seed {seed}: {:?}", record.result());
     };
-    let Event::Started {
-        variant_json,
-        start_fen,
-        ..
-    } = &record.events[0]
-    else {
-        panic!("seed {seed}: no Started");
-    };
-    let rebuilt = RuleSet::from_json(variant_json).unwrap();
-    let mut replay = Game::new(Position::from_fen(&rebuilt, start_fen).unwrap());
-    let mut last_fen = None;
-    for event in &record.events {
-        if let Event::Moved { mv, fen, .. } = event {
-            replay.play(mv.parse().unwrap()).unwrap();
-            last_fen = Some(fen);
-        }
-    }
+    let last_fen = record.events.iter().rev().find_map(|event| match event {
+        Event::Moved { fen, .. } => Some(fen),
+        _ => None,
+    });
+    let replay = record.game().unwrap();
     assert_eq!(Some(&replay.position().to_fen()), last_fen, "seed {seed}");
     outcome.clone()
 }

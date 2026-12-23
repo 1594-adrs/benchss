@@ -68,7 +68,7 @@ fn main() {
     };
     let mut prompt = String::new();
     std::io::stdin().read_to_string(&mut prompt).unwrap();
-    match mode.as_str() {
+    match mode.trim_end_matches("-pause") {
         "plays" => {
             say(&prompt);
             say(&after("--system-prompt"));

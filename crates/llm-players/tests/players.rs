@@ -391,6 +391,65 @@ async fn three_replies_without_a_call_lose_the_turn() {
 }
 
 #[tokio::test]
+async fn a_retried_turn_starts_with_the_same_request() {
+    let rejected = || (401, "", json!({ "error": { "message": "bad key" } }));
+    let board = json!([{ "type": "tool_use", "id": "b", "name": "board", "input": {} }]);
+    let chat_turn = |id: &str, name: &str, args: &str| {
+        chat(
+            "tool_calls",
+            json!({ "content": "", "tool_calls": [chat_call(id, name, args)] }),
+        )
+    };
+    let line = |text: &str| chat("stop", json!({ "content": text }));
+    for (protocol, look, first, second) in [
+        (
+            Protocol::Anthropic,
+            claude("tool_use", board),
+            claude_move("e2e4"),
+            claude_move("g1f3"),
+        ),
+        (
+            Protocol::OpenAi,
+            chat_turn("b", "board", "{}"),
+            chat_turn("m", "move", r#"{"move":"e2e4"}"#),
+            chat_turn("n", "move", r#"{"move":"g1f3"}"#),
+        ),
+        (
+            Protocol::Text,
+            line("board"),
+            line("move e2e4"),
+            line("move g1f3"),
+        ),
+    ] {
+        let server = serve(vec![first, look.clone(), rejected(), look, second]).await;
+        let rules = RuleSet::standard();
+        let limits = Limits::default();
+        let player = LlmPlayer::new(config(protocol, &server.url), rules.clone()).unwrap();
+        let white = Seat {
+            player: Box::new(player),
+            limits,
+        };
+        let black = Seat {
+            player: Box::new(Black(["e7e5"].into())),
+            limits,
+        };
+        let mut game = Match::new(rules.start(), white, black);
+        let (retrier, mut events) = (game.retrier(), game.events());
+        let running = tokio::spawn(game.run());
+        while let Ok(event) = events.recv().await {
+            if matches!(event, Event::Paused { .. }) {
+                retrier.retry();
+            }
+        }
+        let record = running.await.unwrap();
+        assert_eq!(record.game().unwrap().moves().len(), 3, "{protocol:?}");
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 5);
+        assert_eq!(requests[1].body, requests[3].body, "{protocol:?}");
+    }
+}
+
+#[tokio::test]
 async fn an_empty_reply_is_nudged() {
     let server = serve(vec![claude("end_turn", json!([])), claude_move("e2e4")]).await;
     let record = play(config(Protocol::Anthropic, &server.url), &[]).await;

@@ -42,7 +42,7 @@ fn config(path: PathBuf) -> UciConfig {
     }
 }
 
-async fn start(mode: &str, rules: &RuleSet) -> Result<UciPlayer, UciError> {
+async fn start(mode: &str, rules: &Arc<RuleSet>) -> Result<UciPlayer, UciError> {
     UciPlayer::start(config(fake(mode)), rules).await
 }
 
@@ -120,6 +120,27 @@ async fn bad_answers_forfeit() {
             "{mode}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_dead_engine_is_started_again_on_retry() {
+    let rules = RuleSet::standard();
+    let mut config = config(fake("dies-once"));
+    config.options = vec![("Skill Level".into(), "3".into())];
+    let white = seat(UciPlayer::start(config, &rules).await.unwrap());
+    let black = seat(start("none", &rules).await.unwrap());
+    let mut game = Match::new(rules.start(), white, black);
+    let (retrier, mut events) = (game.retrier(), game.events());
+    let running = tokio::spawn(game.run());
+    let mut pauses = Vec::new();
+    while let Ok(event) = events.recv().await {
+        if let Event::Paused { error, .. } = event {
+            pauses.push(error);
+            retrier.retry();
+        }
+    }
+    assert_eq!(pauses, ["the engine exited"]);
+    assert_eq!(running.await.unwrap().game().unwrap().moves().len(), 1);
 }
 
 #[tokio::test]

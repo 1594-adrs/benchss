@@ -104,6 +104,15 @@ impl LlmPlayer {
         if !self.keep_history {
             self.messages.clear();
         }
+        let before = self.messages.clone();
+        let played = self.converse(turn).await;
+        if played.is_err() {
+            self.messages = before;
+        }
+        played
+    }
+
+    async fn converse(&mut self, turn: &mut Turn<'_>) -> Result<(), PlayerError> {
         let intro = intro(&self.rules, turn.color(), turn.limits());
         self.protocol
             .push_user(&mut self.messages, &turn_prompt(turn));

@@ -27,6 +27,10 @@ fn main() {
                 "garbage" => println!("bestmove hello"),
                 "illegal" => println!("bestmove e2e5"),
                 "dies" => return,
+                "dies-once" if !path.with_extension("died").exists() => {
+                    std::fs::write(path.with_extension("died"), "").unwrap();
+                    return;
+                }
                 "thinks" => println!("info depth 1 score cp 0"),
                 _ => {
                     let played = position.split(" moves ").nth(1).unwrap_or("");

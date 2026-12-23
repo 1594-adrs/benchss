@@ -1,4 +1,4 @@
-use benchss_rules::Color;
+use benchss_rules::{Color, FenError, Game, Position, RuleSet, RuleSetError};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
@@ -51,6 +51,23 @@ pub enum Event {
         mv: String,
         /// FEN after the move.
         fen: String,
+        /// Milliseconds since the turn began; `None` in records from older versions.
+        #[serde(default)]
+        ms: Option<u64>,
+    },
+    /// A technical failure paused the match; a retry starts the turn again.
+    Paused {
+        /// The player that failed.
+        color: Color,
+        /// Its error.
+        error: String,
+    },
+    /// The match goes on from a saved record, perhaps with other players.
+    Resumed {
+        /// Name of the white player.
+        white: String,
+        /// Name of the black player.
+        black: String,
     },
     /// The match ended.
     Ended {
@@ -122,6 +139,49 @@ impl MatchRecord {
             _ => None,
         })
     }
+
+    /// The game rebuilt from the recorded variant, start position and moves.
+    pub fn game(&self) -> Result<Game, RecordError> {
+        let start = self.events.iter().find_map(|event| match event {
+            Event::Started {
+                variant_json,
+                start_fen,
+                ..
+            } => Some((variant_json, start_fen)),
+            _ => None,
+        });
+        let (variant_json, start_fen) = start.ok_or(RecordError::NoStart)?;
+        let rules = RuleSet::from_json(variant_json)?;
+        let mut game = Game::new(Position::from_fen(&rules, start_fen)?);
+        for event in &self.events {
+            if let Event::Moved { mv, .. } = event {
+                let invalid = || RecordError::Move(mv.clone());
+                game.play(mv.parse().map_err(|_| invalid())?)
+                    .map_err(|_| invalid())?;
+            }
+        }
+        Ok(game)
+    }
+}
+
+/// Why a record cannot be replayed or resumed.
+#[derive(Debug, thiserror::Error)]
+pub enum RecordError {
+    /// There is no `Started` event.
+    #[error("the record has no start")]
+    NoStart,
+    /// The variant does not load.
+    #[error("the variant of the record is invalid: {0}")]
+    Variant(#[from] RuleSetError),
+    /// The start position does not load.
+    #[error("the start position of the record is invalid: {0}")]
+    Fen(#[from] FenError),
+    /// A recorded move cannot be played.
+    #[error("the record has an invalid move: {0}")]
+    Move(String),
+    /// The match ended by itself, so there is nothing to resume.
+    #[error("the match is already finished")]
+    Finished,
 }
 
 /// The single path for events: appended to the record and sent to subscribers.

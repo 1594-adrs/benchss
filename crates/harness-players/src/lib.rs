@@ -83,7 +83,8 @@ impl ClaudeCodePlayer {
     }
 
     async fn play(&self, turn: &mut Turn<'_>) -> Result<(), PlayerError> {
-        let io_error = |error: io::Error| PlayerError(format!("cannot run Claude Code: {error}"));
+        let io_error =
+            |error: io::Error| PlayerError::technical(format!("cannot run Claude Code: {error}"));
         let mut server = Server::start().await.map_err(io_error)?;
         let intro = intro(&self.rules, turn.color(), turn.limits());
         let mut process = self.command(&intro, &server).spawn().map_err(io_error)?;
@@ -92,7 +93,7 @@ impl ClaudeCodePlayer {
             process.stdout.take(),
             process.stderr.take(),
         ) else {
-            return Err(PlayerError("Claude Code has no output".to_owned()));
+            return Err(PlayerError::technical("Claude Code has no output"));
         };
         // A process that exits early closes its input; its own error says more than this one.
         let _ = stdin.write_all(turn_prompt(turn).as_bytes()).await;
@@ -119,7 +120,7 @@ impl ClaudeCodePlayer {
                         let reason = failure
                             .or(Some(complaint).filter(|text| !text.is_empty()))
                             .unwrap_or_else(|| status.to_string());
-                        return Err(PlayerError(format!("Claude Code failed: {reason}")));
+                        return Err(PlayerError::technical(format!("Claude Code failed: {reason}")));
                     }
                 },
                 request = server.next() => request.answer(turn),

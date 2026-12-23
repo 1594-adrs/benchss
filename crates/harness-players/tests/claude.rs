@@ -41,6 +41,24 @@ fn fake(mode: &str) -> PathBuf {
 }
 
 async fn play(path: PathBuf) -> MatchRecord {
+    game(path).run().await
+}
+
+/// Whether the first thing to go wrong pauses the match.
+async fn pauses(path: PathBuf) -> bool {
+    let mut game = game(path);
+    let (_retrier, stopper, mut events) = (game.retrier(), game.stopper(), game.events());
+    tokio::spawn(game.run());
+    while let Ok(event) = events.recv().await {
+        if matches!(event, Event::Paused { .. }) {
+            stopper.stop();
+            return true;
+        }
+    }
+    false
+}
+
+fn game(path: PathBuf) -> Match {
     let rules = RuleSet::standard();
     let config = ClaudeCodeConfig {
         path,
@@ -55,7 +73,7 @@ async fn play(path: PathBuf) -> MatchRecord {
         player: Box::new(Quits),
         limits: Limits::default(),
     };
-    Match::new(rules.start(), white, black).run().await
+    Match::new(rules.start(), white, black)
 }
 
 fn said(record: &MatchRecord) -> Vec<&str> {
@@ -145,6 +163,15 @@ async fn turns_without_a_move_are_lost() {
         panic!("no error");
     };
     assert!(message.starts_with("cannot run Claude Code: "));
+}
+
+#[tokio::test]
+async fn only_technical_failures_pause() {
+    for mode in ["fails", "crashes"] {
+        assert!(pauses(fake(&format!("{mode}-pause"))).await, "{mode}");
+    }
+    assert!(pauses("no-such-program".into()).await);
+    assert!(!pauses(fake("talks-pause")).await);
 }
 
 #[tokio::test]

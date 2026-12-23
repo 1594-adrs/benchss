@@ -4,6 +4,7 @@ use std::time::Duration;
 use benchss_rules::{Color, Game, Move, Outcome, Piece, PlayError, RuleSet, Square};
 use serde::Serialize;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use crate::event::{Event, Recorder};
 
@@ -212,6 +213,7 @@ pub struct Turn<'a> {
     calls: u32,
     simulations: u32,
     moved: bool,
+    started: Instant,
 }
 
 impl<'a> Turn<'a> {
@@ -225,6 +227,7 @@ impl<'a> Turn<'a> {
             calls: 0,
             simulations: 0,
             moved: false,
+            started: Instant::now(),
         }
     }
 
@@ -407,6 +410,7 @@ impl Turn<'_> {
             color: self.color,
             mv: mv.to_string(),
             fen: self.game.position().to_fen(),
+            ms: Some(self.started.elapsed().as_millis() as u64),
         });
     }
 }

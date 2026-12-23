@@ -92,7 +92,7 @@ impl Http {
             Some(key) => text.replace(key.as_str(), "***"),
             None => text.to_owned(),
         };
-        PlayerError(text.chars().take(ERROR_CHARS).collect())
+        PlayerError::technical(text.chars().take(ERROR_CHARS).collect::<String>())
     }
 }
 
