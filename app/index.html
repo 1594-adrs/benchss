@@ -20,6 +20,10 @@
         <div id="board" role="group" aria-label="Chessboard"></div>
         <div class="player" id="near"></div>
         <div class="under">
+          <fieldset id="tray" data-view="editor" hidden>
+            <legend>Choose a piece, then the squares to put it on</legend>
+            <div class="brushes"></div>
+          </fieldset>
           <button type="button" id="flip">Flip board</button>
           <dl id="pieces"></dl>
         </div>
@@ -58,6 +62,91 @@
 
       <section id="editor" class="side" data-view="editor" hidden aria-label="Variants">
         <h1>Variants</h1>
+        <ul id="saved-variants" aria-label="Saved variants"></ul>
+        <button type="button" id="new-variant">New variant</button>
+
+        <form id="draft" autocomplete="off">
+          <label>Variant name <input name="name" required spellcheck="false" aria-describedby="name-hint"></label>
+          <p id="name-hint" class="hint">Lowercase letters, digits and hyphens, such as archers-2.</p>
+
+          <h2>New pieces</h2>
+          <details class="betza">
+            <summary>How movements are written</summary>
+            <p>Each letter is a movement. Letters together add up: BN moves like a bishop or a knight.</p>
+            <dl>
+              <div><dt>K Q R B N</dt><dd>like the king, queen, rook, bishop or knight</dd></div>
+              <div><dt>W F</dt><dd>one square straight, one square diagonally</dd></div>
+              <div><dt>D A</dt><dd>jumps two squares straight, or diagonally</dd></div>
+              <div><dt>H G</dt><dd>jumps three squares straight, or diagonally</dd></div>
+              <div><dt>C Z</dt><dd>longer knight jumps: 3 and 1, or 3 and 2</dd></div>
+              <div><dt>R3</dt><dd>a number is the longest distance, from 1 to 7</dd></div>
+              <div><dt>NN</dt><dd>repeats the knight jump in a line</dd></div>
+            </dl>
+            <p>Small letters go before a movement and limit it.</p>
+            <dl>
+              <div><dt>f b l r</dt><dd>only forward, backward, left or right</dd></div>
+              <div><dt>v s</dt><dd>only up and down, or only sideways</dd></div>
+              <div><dt>m c</dt><dd>only without capturing, or only to capture</dd></div>
+              <div><dt>n</dt><dd>a jump that pieces in the way can block (N, A, Z, D)</dd></div>
+              <div><dt>p g</dt><dd>must jump over one piece and land beyond it, or just behind it (R, B)</dd></div>
+            </dl>
+          </details>
+          <div id="new-pieces"></div>
+          <button type="button" id="add-piece">Add piece</button>
+
+          <h2>Start</h2>
+          <p class="hint">Set up the position on the board.</p>
+          <label>First to move
+            <select name="side">
+              <option value="w">White</option>
+              <option value="b">Black</option>
+            </select>
+          </label>
+          <fieldset class="checks">
+            <legend>Castling allowed</legend>
+            <label class="check"><input type="checkbox" name="castling" value="K"> White, king side</label>
+            <label class="check"><input type="checkbox" name="castling" value="Q"> White, queen side</label>
+            <label class="check"><input type="checkbox" name="castling" value="k"> Black, king side</label>
+            <label class="check"><input type="checkbox" name="castling" value="q"> Black, queen side</label>
+          </fieldset>
+          <fieldset class="checks" id="promotes">
+            <legend>Pawns promote to</legend>
+          </fieldset>
+
+          <footer>
+            <p id="draft-error" class="error" role="status"></p>
+            <p id="draft-saved" role="status"></p>
+            <button class="primary" id="save-variant">Save variant</button>
+          </footer>
+        </form>
+
+        <template id="piece-template">
+          <fieldset class="new-piece">
+            <div class="identity">
+              <label>Letter <select data-field="letter"></select></label>
+              <label>Name <input data-field="name" spellcheck="false"></label>
+            </div>
+            <figure>
+              <div class="reach" role="img"></div>
+              <figcaption>From d4, empty board</figcaption>
+            </figure>
+            <label class="wide">Common movements <select class="examples"><option value="">Written by hand</option></select></label>
+            <label class="wide">Movement (Betza) <input data-field="betza" spellcheck="false"></label>
+            <p class="error wide" role="status"></p>
+            <label class="wide">Description for the players <input data-field="description" placeholder="Optional"></label>
+            <button type="button" class="remove">Remove piece</button>
+          </fieldset>
+        </template>
+
+        <dialog id="confirm" aria-labelledby="confirm-text">
+          <form method="dialog">
+            <p id="confirm-text"></p>
+            <div class="actions">
+              <button value="">Cancel</button>
+              <button value="yes" class="primary"></button>
+            </div>
+          </form>
+        </dialog>
       </section>
     </main>
 
@@ -66,6 +155,7 @@
         <label>Rules
           <select>
             <option value="standard">Standard chess</option>
+            <optgroup label="Saved variants" hidden></optgroup>
             <option value="file">Variant from a file</option>
           </select>
         </label>

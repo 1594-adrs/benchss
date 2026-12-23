@@ -5,6 +5,7 @@ mod activity;
 mod config;
 mod human;
 mod session;
+mod variants;
 
 use std::time::Duration;
 
@@ -23,6 +24,11 @@ fn main() {
             session::play_move,
             session::resign,
             session::stop_match,
+            variants::piece_reach,
+            variants::list_variants,
+            variants::read_variant,
+            variants::save_variant,
+            variants::delete_variant,
         ])
         .build(tauri::generate_context!())
         .expect("the app cannot start");

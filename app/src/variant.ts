@@ -1,6 +1,9 @@
+import { invoke } from "@tauri-apps/api/core";
 import { type Variant, checkVariant } from "./api";
 import * as board from "./board";
 import { byId, make } from "./dom";
+
+const SAVED = "saved:";
 
 export interface VariantPicker {
   element: HTMLElement;
@@ -9,6 +12,14 @@ export interface VariantPicker {
   /** The chosen variant as JSON, or `null` for standard chess; throws if the choice is not usable. */
   json(): string | null;
 }
+
+export interface SavedVariant {
+  name: string;
+  error: string | null;
+}
+
+export const listVariants = () => invoke<SavedVariant[]>("list_variants");
+export const readVariant = (name: string) => invoke<string>("read_variant", { name });
 
 /** Shows the new pieces of a variant under the board and teaches the board their names. */
 export function showPieces(pieces: Variant["pieces"]) {
@@ -28,29 +39,50 @@ export function variantPicker(showError: (text: string) => void): VariantPicker 
   const copy = byId<HTMLTemplateElement>("variant-template").content.cloneNode(true) as DocumentFragment;
   const element = copy.querySelector(".variant") as HTMLElement;
   const choice = element.querySelector("select") as HTMLSelectElement;
+  const saved = choice.querySelector("optgroup") as HTMLOptGroupElement;
   const fileLabel = element.querySelector(".variant-file") as HTMLElement;
   const fileInput = fileLabel.querySelector("input") as HTMLInputElement;
   let chosen: string | null = null;
+  let latest = 0;
+
+  async function listSaved() {
+    const usable = (await listVariants()).filter(({ error }) => !error);
+    const wanted = choice.value;
+    saved.replaceChildren(...usable.map(({ name }) => new Option(name, SAVED + name)));
+    saved.hidden = !usable.length;
+    choice.value = wanted;
+    if (!choice.value) choice.value = "standard";
+  }
+
+  async function wantedJson(): Promise<string | null> {
+    if (choice.value.startsWith(SAVED)) return readVariant(choice.value.slice(SAVED.length));
+    const file = fileInput.files?.[0];
+    return choice.value === "file" && file ? file.text() : null;
+  }
 
   async function refresh() {
-    fileLabel.hidden = choice.value === "standard";
-    const file = fileInput.files?.[0];
+    const ticket = ++latest;
+    chosen = null;
     showError("");
+    fileLabel.hidden = choice.value !== "file";
     try {
-      const wanted = choice.value === "file" && file ? await file.text() : null;
+      await listSaved();
+      const wanted = await wantedJson();
       const { fen, pieces } = await checkVariant(wanted);
+      if (ticket !== latest) return;
       chosen = wanted;
+      if (!element.checkVisibility()) return;
       showPieces(pieces);
       board.show(fen);
     } catch (reason) {
-      chosen = null;
+      if (ticket !== latest) return;
       fileInput.value = "";
       showError(`This variant file cannot be used: ${reason}`);
     }
   }
 
   function json() {
-    if (choice.value === "file" && !chosen) {
+    if (choice.value !== "standard" && !chosen) {
       throw "Choose a variant file, or switch the rules to standard chess.";
     }
     return chosen;
