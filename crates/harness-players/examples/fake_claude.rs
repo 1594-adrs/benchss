@@ -79,6 +79,14 @@ fn main() {
             mcp.call("move", json!({ "move": "e2e4" }));
             std::thread::sleep(Duration::from_secs(60));
         }
+        "lags" => {
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(30));
+                say("Now the pawn.");
+            });
+            mcp.call("move", json!({ "move": "e2e4" }));
+            std::thread::sleep(Duration::from_secs(60));
+        }
         "talks" => say("I resign."),
         "fails" => {
             println!(

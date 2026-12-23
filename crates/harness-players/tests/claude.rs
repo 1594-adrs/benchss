@@ -142,6 +142,13 @@ async fn plays_a_turn_and_dies_right_after_the_move() {
 }
 
 #[tokio::test]
+async fn words_that_arrive_after_their_move_are_kept() {
+    let record = play(fake("lags")).await;
+    assert_eq!(said(&record), ["Now the pawn."]);
+    assert_eq!(record.result().unwrap().winner(), Some(Color::White));
+}
+
+#[tokio::test]
 async fn turns_without_a_move_are_lost() {
     let record = play(fake("talks")).await;
     assert_eq!(said(&record), ["I resign."]);

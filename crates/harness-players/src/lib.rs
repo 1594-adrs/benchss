@@ -10,14 +10,18 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Duration;
 
 use benchss_arena::{Player, PlayerError, Turn, intro, turn_prompt};
 use benchss_rules::RuleSet;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
+use tokio::time::timeout;
 
 use crate::mcp::Server;
+
+const SETTLE_TIME: Duration = Duration::from_millis(100);
 
 /// How to run Claude Code.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,7 +127,13 @@ impl ClaudeCodePlayer {
                         return Err(PlayerError::technical(format!("Claude Code failed: {reason}")));
                     }
                 },
-                request = server.next() => request.answer(turn),
+                request = server.next() => {
+                    // Output and requests travel apart: words said before a call can arrive after it.
+                    while let Ok(Ok(Some(line))) = timeout(SETTLE_TIME, lines.next_line()).await {
+                        read_output(&line, turn, &mut failure);
+                    }
+                    request.answer(turn);
+                }
             }
         }
         Ok(())
