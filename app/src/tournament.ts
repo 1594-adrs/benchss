@@ -190,15 +190,14 @@ function crossHeads(): HTMLElement[] {
   });
 }
 
-/** The place is the row's number, so it matches the numbered columns also between tied players. */
-function standing(row: Row, index: number): HTMLElement {
+function standing(row: Row): HTMLElement {
   const line = make("tr");
   const now = running && report?.games[current - 1];
   line.classList.toggle("playing", !!now && [now.white, now.black].includes(row.player));
   const name = make("th", "", playerName(row.player));
   name.scope = "row";
-  const { played, wins, draws, losses, illegal_moves, forfeits } = row;
-  line.append(make("td", "", String(index + 1)), name, make("td", "points", total(row.points)), ...crossing(row.player));
+  const { rank, played, wins, draws, losses, illegal_moves, forfeits } = row;
+  line.append(make("td", "", String(rank)), name, make("td", "points", total(row.points)), ...crossing(row.player));
   for (const value of [played, wins, draws, losses, illegal_moves, forfeits, duration(row.average_ms)]) {
     line.append(make("td", "", String(value)));
   }

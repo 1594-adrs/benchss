@@ -271,6 +271,8 @@ dialog form { display: grid; gap: 1rem; justify-items: start; }
 @media (max-width: 40rem) {
   nav { gap: 0 0.7rem; }
   .player { padding-left: 0; }
+  #near, #flip { grid-column: 1 / -1; }
+  #flip { justify-self: start; }
   .clock { line-height: 1.1; text-align: right; }
   .clock small { display: block; }
   .sheet { grid-template-columns: 2.1rem minmax(0, 1fr) minmax(0, 1fr); }
