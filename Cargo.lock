@@ -26,6 +26,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "benchss-harness-players"
+version = "0.1.0"
+dependencies = [
+ "benchss-arena",
+ "benchss-rules",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "benchss-llm-players"
 version = "0.1.0"
 dependencies = [
