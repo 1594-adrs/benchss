@@ -1,6 +1,6 @@
 //! A scripted UCI engine for tests: its file name picks what it does.
 
-use std::io::BufRead;
+use std::io::{BufRead, Write};
 
 fn main() {
     let path = std::env::current_exe().unwrap();
@@ -27,6 +27,11 @@ fn main() {
                 "garbage" => println!("bestmove hello"),
                 "illegal" => println!("bestmove e2e5"),
                 "dies" => return,
+                "floods" => {
+                    let noise = [b'x'; 4096];
+                    while std::io::stdout().write_all(&noise).is_ok() {}
+                    return;
+                }
                 "dies-once" if !path.with_extension("died").exists() => {
                     std::fs::write(path.with_extension("died"), "").unwrap();
                     return;

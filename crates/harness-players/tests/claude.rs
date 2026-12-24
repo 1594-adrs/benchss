@@ -173,8 +173,22 @@ async fn turns_without_a_move_are_lost() {
 }
 
 #[tokio::test]
+async fn endless_output_is_cut_off() {
+    let started = Instant::now();
+    let record = play(fake("floods")).await;
+    let message = "Claude Code failed: a line of its output is over 16 MB";
+    assert_eq!(
+        record.result().cloned(),
+        lost(ForfeitReason::PlayerError(message.into()))
+    );
+    let record = play(fake("complains")).await;
+    assert_eq!(record.result().unwrap().winner(), Some(Color::White));
+    assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+#[tokio::test]
 async fn only_technical_failures_pause() {
-    for mode in ["fails", "crashes"] {
+    for mode in ["fails", "crashes", "floods"] {
         assert!(pauses(fake(&format!("{mode}-pause"))).await, "{mode}");
     }
     assert!(pauses("no-such-program".into()).await);

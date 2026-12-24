@@ -13,10 +13,11 @@ use std::time::Duration;
 
 use benchss_arena::{Player, PlayerError, Turn};
 use benchss_rules::{Game, Move, RuleSet};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 const HANDSHAKE_TIME: Duration = Duration::from_secs(10);
+const MAX_LINE: u64 = 64 * 1024;
 
 /// How long the engine searches each turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +53,9 @@ pub enum UciError {
     /// The engine closed its input or output.
     #[error("the engine exited")]
     Exited,
+    /// The engine sent more than 64 KB without a line break.
+    #[error("the engine sent a line over 64 KB")]
+    LineTooLong,
     /// The engine did not answer the handshake within 10 seconds.
     #[error("the engine did not answer within 10 seconds")]
     HandshakeTimeout,
@@ -268,8 +272,10 @@ impl Engine {
 
     async fn line(&mut self) -> Result<String, UciError> {
         let mut bytes = Vec::new();
-        match self.stdout.read_until(b'\n', &mut bytes).await {
+        let mut limited = (&mut self.stdout).take(MAX_LINE);
+        match limited.read_until(b'\n', &mut bytes).await {
             Ok(0) | Err(_) => Err(UciError::Exited),
+            Ok(_) if limited.limit() == 0 && !bytes.ends_with(b"\n") => Err(UciError::LineTooLong),
             Ok(_) => Ok(String::from_utf8_lossy(&bytes).trim().to_owned()),
         }
     }

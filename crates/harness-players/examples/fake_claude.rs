@@ -99,6 +99,17 @@ fn main() {
             eprintln!("unknown option");
             std::process::exit(2);
         }
+        "floods" => {
+            let noise = [b'x'; 64 * 1024];
+            while std::io::stdout().write_all(&noise).is_ok() {}
+        }
+        "complains" => {
+            for _ in 0..64 {
+                eprint!("{}", "x".repeat(64 * 1024));
+            }
+            mcp.call("move", json!({ "move": "e2e4" }));
+            std::thread::sleep(Duration::from_secs(60));
+        }
         "probes" => {
             let status = |answer: String| answer.lines().next().unwrap().to_owned();
             let play = json!({ "id": 1, "method": "tools/call", "params": { "name": "move", "arguments": { "move": "e2e4" } } });

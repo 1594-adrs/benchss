@@ -112,6 +112,7 @@ async fn bad_answers_forfeit() {
             "the engine answered bestmove e2e5: illegal move e2e5",
         ),
         ("dies", "the engine exited"),
+        ("floods", "the engine sent a line over 64 KB"),
     ] {
         assert_eq!(
             play(mode).await.result(),

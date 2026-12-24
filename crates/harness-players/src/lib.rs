@@ -16,12 +16,14 @@ use benchss_arena::{Player, PlayerError, Turn, intro, turn_prompt};
 use benchss_rules::RuleSet;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{ChildStdout, Command};
 use tokio::time::timeout;
 
 use crate::mcp::Server;
 
 const SETTLE_TIME: Duration = Duration::from_millis(100);
+const MAX_LINE: usize = 16 * 1024 * 1024;
+const MAX_COMPLAINT: u64 = 64 * 1024;
 
 /// How to run Claude Code.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,7 +94,7 @@ impl ClaudeCodePlayer {
         let mut server = Server::start().await.map_err(io_error)?;
         let intro = intro(&self.rules, turn.color(), turn.limits());
         let mut process = self.command(&intro, &server).spawn().map_err(io_error)?;
-        let (Some(mut stdin), Some(stdout), Some(mut stderr)) = (
+        let (Some(mut stdin), Some(stdout), Some(stderr)) = (
             process.stdin.take(),
             process.stdout.take(),
             process.stderr.take(),
@@ -104,18 +106,27 @@ impl ClaudeCodePlayer {
         drop(stdin);
         let complaint = tokio::spawn(async move {
             let mut bytes = Vec::new();
-            let _ = stderr.read_to_end(&mut bytes).await;
+            let mut start = stderr.take(MAX_COMPLAINT);
+            let _ = start.read_to_end(&mut bytes).await;
+            // The rest is read too: a full pipe would block the process.
+            let _ = tokio::io::copy(&mut start.into_inner(), &mut tokio::io::sink()).await;
             String::from_utf8_lossy(&bytes).trim().to_owned()
         });
 
-        let mut lines = BufReader::new(stdout).lines();
+        let mut lines = Lines {
+            stdout: BufReader::new(stdout),
+            line: Vec::new(),
+        };
         let mut failure = None;
         while !turn.over() {
             tokio::select! {
                 biased;
-                line = lines.next_line() => match line {
+                line = lines.next() => match line {
                     Ok(Some(line)) => read_output(&line, turn, &mut failure),
-                    Ok(None) | Err(_) => {
+                    Err(error) => {
+                        return Err(PlayerError::technical(format!("Claude Code failed: {error}")));
+                    }
+                    Ok(None) => {
                         let status = process.wait().await.map_err(io_error)?;
                         if status.success() && failure.is_none() {
                             return Ok(());
@@ -129,7 +140,7 @@ impl ClaudeCodePlayer {
                 },
                 request = server.next() => {
                     // Output and requests travel apart: words said before a call can arrive after it.
-                    while let Ok(Ok(Some(line))) = timeout(SETTLE_TIME, lines.next_line()).await {
+                    while let Ok(Ok(Some(line))) = timeout(SETTLE_TIME, lines.next()).await {
                         read_output(&line, turn, &mut failure);
                     }
                     request.answer(turn);
@@ -153,8 +164,28 @@ impl Player for ClaudeCodePlayer {
     }
 }
 
-fn read_output(line: &str, turn: &mut Turn<'_>, failure: &mut Option<String>) {
-    let event: Value = serde_json::from_str(line).unwrap_or_default();
+/// The output of the process, line by line.
+struct Lines {
+    stdout: BufReader<ChildStdout>,
+    /// The line being read; it stays here when `next` is cancelled.
+    line: Vec<u8>,
+}
+
+impl Lines {
+    async fn next(&mut self) -> io::Result<Option<Vec<u8>>> {
+        let room = MAX_LINE - self.line.len();
+        let mut limited = (&mut self.stdout).take(room as u64);
+        limited.read_until(b'\n', &mut self.line).await?;
+        if self.line.len() == MAX_LINE && !self.line.ends_with(b"\n") {
+            return Err(io::Error::other("a line of its output is over 16 MB"));
+        }
+        let line = std::mem::take(&mut self.line);
+        Ok(Some(line).filter(|line| !line.is_empty()))
+    }
+}
+
+fn read_output(line: &[u8], turn: &mut Turn<'_>, failure: &mut Option<String>) {
+    let event: Value = serde_json::from_slice(line).unwrap_or_default();
     if event["type"] == "result" && event["is_error"] == true {
         let reason = event["result"].as_str().unwrap_or("unknown error");
         *failure = Some(reason.to_owned());
