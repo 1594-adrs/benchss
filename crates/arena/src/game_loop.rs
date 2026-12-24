@@ -1,6 +1,9 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
 use benchss_rules::{Color, Game, Outcome, Position};
 use tokio::sync::{broadcast, mpsc, watch};
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep};
 
 use crate::event::{Event, ForfeitReason, MatchRecord, MatchResult, RecordError, Recorder};
 use crate::player::Player;
@@ -27,14 +30,26 @@ impl Stopper {
     }
 }
 
-/// Starts the turn again after a technical failure paused the match.
+#[derive(Debug)]
+enum Answer {
+    Retry,
+    Forfeit,
+}
+
+/// Decides how the pause after a technical failure ends.
 #[derive(Clone, Debug)]
-pub struct Retrier(mpsc::UnboundedSender<()>);
+pub struct Retrier(mpsc::UnboundedSender<Answer>);
 
 impl Retrier {
     /// Ends the pause with a new turn, with its full time and limits; does nothing outside a pause.
     pub fn retry(&self) {
-        let _ = self.0.send(());
+        let _ = self.0.send(Answer::Retry);
+    }
+
+    /// Ends the pause and the match: the player that failed forfeits it with its error. Does
+    /// nothing outside a pause.
+    pub fn forfeit(&self) {
+        let _ = self.0.send(Answer::Forfeit);
     }
 }
 
@@ -45,7 +60,7 @@ pub struct Match {
     black: Seat,
     recorder: Recorder,
     stop: watch::Sender<bool>,
-    retries: Option<mpsc::UnboundedReceiver<()>>,
+    retries: Option<mpsc::UnboundedReceiver<Answer>>,
     resumed: bool,
 }
 
@@ -95,6 +110,11 @@ impl Match {
         self.recorder.sender.subscribe()
     }
 
+    /// The record so far, new after every move. A slow reader misses old versions, never the last.
+    pub fn records(&self) -> watch::Receiver<MatchRecord> {
+        self.recorder.moves.subscribe()
+    }
+
     /// A handle to stop the match.
     pub fn stopper(&self) -> Stopper {
         Stopper(self.stop.clone())
@@ -141,22 +161,15 @@ impl Match {
                 Color::White => &mut self.white,
                 Color::Black => &mut self.black,
             };
-            let mut turn = Turn::new(&mut self.game, seat.limits, &mut self.recorder);
-            let taken = {
-                let take_turn = seat.player.take_turn(&mut turn);
-                let limited = async {
-                    match seat.limits.turn_time {
-                        Some(time) => timeout(time, take_turn).await.ok(),
-                        None => Some(take_turn.await),
-                    }
-                };
-                tokio::select! {
-                    biased;
-                    _ = async { stop.wait_for(|&stopped| stopped).await.is_ok() } => {
-                        return MatchResult::Stopped;
-                    }
-                    taken = limited => taken,
+            let given_back = AtomicU64::new(0);
+            let mut turn = Turn::new(&mut self.game, seat.limits, &mut self.recorder, &given_back);
+            let taken = tokio::select! {
+                biased;
+                _ = async { stop.wait_for(|&stopped| stopped).await.is_ok() } => {
+                    return MatchResult::Stopped;
                 }
+                taken = seat.player.take_turn(&mut turn) => Some(taken),
+                () = turn_time_is_up(seat.limits.turn_time, &given_back) => None,
             };
             if *stop.borrow() {
                 return MatchResult::Stopped;
@@ -186,7 +199,7 @@ impl Match {
                                 _ = async { stop.wait_for(|&stopped| stopped).await.is_ok() } => {
                                     return MatchResult::Stopped;
                                 }
-                                retry = retries.recv() => if retry.is_some() {
+                                answer = retries.recv() => if let Some(Answer::Retry) = answer {
                                     continue;
                                 }
                             }
@@ -201,6 +214,24 @@ impl Match {
                 reason,
             };
         }
+    }
+}
+
+/// Waits for the end of the turn time, which moves away while the player is given time back.
+async fn turn_time_is_up(limit: Option<Duration>, given_back: &AtomicU64) {
+    let Some(limit) = limit else {
+        return std::future::pending().await;
+    };
+    let started = Instant::now();
+    loop {
+        let given_back = Duration::from_millis(given_back.load(Ordering::Relaxed));
+        let left = limit
+            .saturating_add(given_back)
+            .saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return;
+        }
+        sleep(left).await;
     }
 }
 

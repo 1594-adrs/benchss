@@ -18,6 +18,8 @@ enum Act {
     Say(&'static str),
     Stop(Arc<OnceLock<Stopper>>),
     Wait,
+    Sleep(u64),
+    GiveBack(u64),
     Fail(&'static str),
     Break(&'static str),
 }
@@ -44,6 +46,10 @@ impl Player for Script {
                     Act::Say(text) => turn.say(text),
                     Act::Stop(stopper) => stopper.get().unwrap().stop(),
                     Act::Wait => std::future::pending().await,
+                    Act::Sleep(seconds) => {
+                        tokio::time::sleep(Duration::from_secs(seconds)).await;
+                    }
+                    Act::GiveBack(seconds) => turn.give_back(Duration::from_secs(seconds)),
                     Act::Fail(message) => return Err(PlayerError::new(message)),
                     Act::Break(message) => return Err(PlayerError::technical(message)),
                 }
@@ -300,6 +306,40 @@ async fn turn_time_forfeits() {
     assert!(real.elapsed() < Duration::from_secs(1));
 }
 
+#[tokio::test(start_paused = true)]
+async fn time_given_back_is_not_spent() {
+    let limits = Limits {
+        turn_time: Some(Duration::from_secs(10)),
+        ..Limits::default()
+    };
+    // A wait of 6 s for a busy server and a reply that takes 5 s.
+    let acts = vec![
+        Act::GiveBack(6),
+        Act::Sleep(6),
+        Act::Sleep(5),
+        Act::Play("e2e4"),
+    ];
+    let record = first_turn(limits, acts).await;
+    let ms = record.events.iter().find_map(|event| match event {
+        Event::Moved { ms, .. } => *ms,
+        _ => None,
+    });
+    assert_eq!(ms, Some(5000));
+
+    let start = tokio::time::Instant::now();
+    let record = first_turn(limits, vec![Act::GiveBack(6), Act::Wait]).await;
+    let timeout = forfeit(Color::White, ForfeitReason::Timeout);
+    assert_eq!(record.result(), Some(&timeout));
+    assert_eq!(start.elapsed().as_secs(), 16);
+
+    let endless = Limits {
+        turn_time: Some(Duration::MAX),
+        ..Limits::default()
+    };
+    let record = first_turn(endless, vec![Act::GiveBack(u64::MAX), Act::Play("e2e4")]).await;
+    assert_eq!(moved(&record), ["e2e4"]);
+}
+
 #[tokio::test]
 async fn a_player_error_forfeits_with_its_message() {
     let record = first_turn(UNTIMED, vec![Act::Fail("no network")]).await;
@@ -405,6 +445,55 @@ async fn a_pause_ends_by_stopping_or_without_retriers() {
     );
 }
 
+#[tokio::test]
+async fn a_pause_can_end_in_a_forfeit() {
+    let game = || {
+        standard(
+            vec![vec![Act::Play("e2e4")], vec![Act::Play("g1f3")]],
+            vec![vec![Act::Play("e7e5")], vec![Act::Break("down")]],
+        )
+    };
+    let record = play_with_pauses(game(), |retrier, _| retrier.forfeit()).await;
+    let lost = forfeit(Color::Black, ForfeitReason::PlayerError("down".into()));
+    assert_eq!(record.result(), Some(&lost));
+    assert!(matches!(
+        record.events[record.events.len() - 2],
+        Event::Paused { .. }
+    ));
+
+    let mut early = game();
+    let (retrier, stopper) = (early.retrier(), early.stopper());
+    // Given before the pause, so it must not end it.
+    retrier.forfeit();
+    let mut events = early.events();
+    let running = tokio::spawn(early.run());
+    while !matches!(events.recv().await.unwrap(), Event::Paused { .. }) {}
+    tokio::task::yield_now().await;
+    stopper.stop();
+    assert_eq!(running.await.unwrap().result(), Some(&MatchResult::Stopped));
+}
+
+#[tokio::test]
+async fn every_move_leaves_a_record_that_can_go_on() {
+    let game = standard(
+        vec![vec![Act::Play("f2f3")], vec![Act::Play("g2g4")]],
+        vec![vec![Act::Play("e7e5")], vec![Act::Play("d8h4")]],
+    );
+    let mut records = game.records();
+    let running = tokio::spawn(game.run());
+    let mut plies = Vec::new();
+    while records.changed().await.is_ok() {
+        let record = records.borrow_and_update().clone();
+        assert_eq!(record.result(), None);
+        assert!(matches!(record.events.last(), Some(Event::Moved { .. })));
+        plies.push(record.game().unwrap().moves().len());
+        let seats = || seat("w", UNTIMED, vec![]);
+        assert!(Match::resume(record, seats(), seats()).is_ok());
+    }
+    assert_eq!(plies.last(), Some(&4));
+    assert_eq!(running.await.unwrap().game().unwrap().moves().len(), 4);
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_the_player_does_wrong_never_pauses() {
     let limits = Limits {
@@ -497,7 +586,7 @@ async fn a_repetition_counts_the_moves_before_resuming() {
 
 #[test]
 fn records_are_checked_before_resuming() {
-    let start = RuleSet::standard();
+    let base = RuleSet::standard();
     let record = |fen: &str, variant: &str, mv: &str, result: Value| -> MatchRecord {
         serde_json::from_value(json!({ "events": [
             { "Started": { "variant": "standard", "variant_json": variant, "start_fen": fen,
@@ -514,7 +603,7 @@ fn records_are_checked_before_resuming() {
             seat("b", UNTIMED, vec![]),
         )
     };
-    let (fen, variant) = (start.start().to_fen(), start.to_json());
+    let (fen, variant) = (base.start().to_fen(), base.to_json());
     let stopped = json!("Stopped");
 
     let old_version = record(&fen, &variant, "e2e4", stopped.clone());
@@ -523,6 +612,11 @@ fn records_are_checked_before_resuming() {
         Event::Moved { ms: None, .. }
     ));
     assert!(resume(old_version).is_ok());
+    let mut wordy: Value = serde_json::from_str(VARIANT).unwrap();
+    wordy["pieces"][0]["description"] = json!("Moves\n".repeat(100));
+    assert!(RuleSet::from_json(&wordy.to_string()).is_err());
+    let start = wordy["start_fen"].as_str().unwrap();
+    assert!(resume(record(start, &wordy.to_string(), "e2e4", stopped.clone())).is_ok());
 
     let lost = json!({ "Forfeit": { "loser": "White", "reason": "Timeout" } });
     let error = |record| resume(record).err().unwrap();

@@ -1,7 +1,7 @@
 use benchss_arena::{PlayerError, tool_defs};
 use serde_json::{Map, Value, json};
 
-use crate::{Call, Protocol, Reply};
+use crate::{Call, Failed, Protocol, Reply};
 
 const MAX_TOKENS: u32 = 16_000;
 const TEXT_COMMANDS: &str =
@@ -101,7 +101,7 @@ impl Protocol {
         }
     }
 
-    pub(crate) fn reply(self, response: &Value) -> Result<Reply, PlayerError> {
+    pub(crate) fn reply(self, response: &Value) -> Result<Reply, Failed> {
         match self {
             Protocol::Anthropic => anthropic_reply(response),
             Protocol::OpenAi => {
@@ -150,12 +150,22 @@ fn push_blocks(messages: &mut Vec<Value>, blocks: Vec<Value>) {
     }
 }
 
-fn no_message(response: &Value) -> PlayerError {
+fn no_message(response: &Value) -> Failed {
     let reason = response["error"]["message"].as_str();
-    PlayerError::technical(reason.unwrap_or("the server sent no message"))
+    Failed::Turn(PlayerError::technical(
+        reason.unwrap_or("the server sent no message"),
+    ))
 }
 
-fn anthropic_reply(response: &Value) -> Result<Reply, PlayerError> {
+fn stopped(reason: &str) -> Failed {
+    let message = format!("the model stopped: {reason}");
+    match reason {
+        "model_context_window_exceeded" => Failed::ContextFull(message),
+        _ => Failed::Turn(PlayerError::new(message)),
+    }
+}
+
+fn anthropic_reply(response: &Value) -> Result<Reply, Failed> {
     let (Some(stop), Some(blocks)) = (
         response["stop_reason"].as_str(),
         response["content"].as_array(),
@@ -165,7 +175,7 @@ fn anthropic_reply(response: &Value) -> Result<Reply, PlayerError> {
     let runs_tools = match stop {
         "tool_use" => true,
         "end_turn" => false,
-        _ => return Err(PlayerError::new(format!("the model stopped: {stop}"))),
+        _ => return Err(stopped(stop)),
     };
     let mut said = Vec::new();
     let mut calls = Vec::new();
@@ -189,13 +199,13 @@ fn anthropic_reply(response: &Value) -> Result<Reply, PlayerError> {
 }
 
 /// The assistant message with only the fields servers accept back, and its readable texts.
-fn chat_message(response: &Value) -> Result<(Value, Vec<String>), PlayerError> {
+fn chat_message(response: &Value) -> Result<(Value, Vec<String>), Failed> {
     let choice = &response["choices"][0];
     let Some(received) = choice["message"].as_object() else {
         return Err(no_message(response));
     };
     if let Some(stop @ ("length" | "content_filter")) = choice["finish_reason"].as_str() {
-        return Err(PlayerError::new(format!("the model stopped: {stop}")));
+        return Err(stopped(stop));
     }
     let mut message = Map::new();
     message.insert("role".to_owned(), json!("assistant"));

@@ -1,4 +1,5 @@
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use benchss_rules::{Color, Game, Move, Outcome, Piece, PlayError, RuleSet, Square};
@@ -214,10 +215,17 @@ pub struct Turn<'a> {
     simulations: u32,
     moved: bool,
     started: Instant,
+    /// Milliseconds that do not count, shared with the turn time of the match.
+    given_back: &'a AtomicU64,
 }
 
 impl<'a> Turn<'a> {
-    pub(crate) fn new(game: &'a mut Game, limits: Limits, recorder: &'a mut Recorder) -> Turn<'a> {
+    pub(crate) fn new(
+        game: &'a mut Game,
+        limits: Limits,
+        recorder: &'a mut Recorder,
+        given_back: &'a AtomicU64,
+    ) -> Turn<'a> {
         let color = game.position().side_to_move();
         Turn {
             game,
@@ -228,6 +236,7 @@ impl<'a> Turn<'a> {
             simulations: 0,
             moved: false,
             started: Instant::now(),
+            given_back,
         }
     }
 
@@ -291,6 +300,21 @@ impl Turn<'_> {
     /// The limits of this player.
     pub fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    /// The time that counts against the player so far.
+    pub fn spent(&self) -> Duration {
+        let given_back = Duration::from_millis(self.given_back.load(Ordering::Relaxed));
+        self.started.elapsed().saturating_sub(given_back)
+    }
+
+    /// Stops counting `time` against the player, in the turn time and in the record: a wait for
+    /// something outside it, such as a busy server, already over or about to begin. The turn
+    /// lasts that much longer, so the sum of these waits must have a limit.
+    pub fn give_back(&mut self, time: Duration) {
+        let ms = u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
+        let total = self.given_back.load(Ordering::Relaxed).saturating_add(ms);
+        self.given_back.store(total, Ordering::Relaxed);
     }
 
     /// Whether the player has moved.
@@ -410,7 +434,7 @@ impl Turn<'_> {
             color: self.color,
             mv: mv.to_string(),
             fen: self.game.position().to_fen(),
-            ms: Some(self.started.elapsed().as_millis() as u64),
+            ms: Some(self.spent().as_millis() as u64),
         });
     }
 }

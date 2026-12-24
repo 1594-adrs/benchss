@@ -1,17 +1,32 @@
+use std::net::IpAddr;
 use std::time::Duration;
 
-use benchss_arena::PlayerError;
+use benchss_arena::{PlayerError, Turn};
 use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
-use reqwest::{Client, StatusCode, Url};
+use reqwest::{Client, Response, StatusCode, Url};
 use serde_json::Value;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{sleep, timeout};
 
-use crate::{LlmError, Protocol};
+use crate::{Failed, LlmError, Protocol};
 
 const RETRIES: u32 = 4;
 const MAX_WAIT: Duration = Duration::from_secs(60);
 const REQUEST_TIME: Duration = Duration::from_secs(600);
 const ERROR_CHARS: usize = 300;
+const MAX_REPLY: usize = 16 * 1024 * 1024;
+/// How long before the turn runs out a retry gives up, so that the server's failure arrives first.
+const DEADLINE_MARGIN: Duration = Duration::from_millis(100);
+/// How servers word a 400 for a conversation longer than the model can read.
+const CONTEXT_FULL: [&str; 8] = [
+    "prompt is too long",
+    "context length",
+    "context_length",
+    "context limit",
+    "context size",
+    "context window",
+    "maximum model length",
+    "number of tokens allowed",
+];
 
 /// The one endpoint a player posts to, with its key and retries.
 pub(crate) struct Http {
@@ -21,7 +36,7 @@ pub(crate) struct Http {
 }
 
 struct Failure {
-    error: PlayerError,
+    error: Failed,
     /// Whether another attempt may work.
     transient: bool,
     /// How long the server asks to wait before it.
@@ -43,6 +58,9 @@ impl Http {
             .filter(|url| matches!(url.scheme(), "http" | "https"))
             .ok_or_else(|| LlmError::InvalidUrl(base_url.to_owned()))?;
         let key = key.filter(|key| !key.is_empty());
+        if key.is_some() && url.scheme() == "http" && !is_loopback(&url) {
+            return Err(LlmError::ExposedKey);
+        }
         let mut headers = HeaderMap::new();
         if let Some(key) = &key {
             let mut value = HeaderValue::from_str(&format!("{prefix}{key}"))
@@ -62,36 +80,31 @@ impl Http {
         Ok(Http { client, url, key })
     }
 
-    /// Posts until the server replies, with `RETRIES` more attempts if it fails. A `deadline` that
-    /// passes meanwhile returns the server's failure, so that it is not taken for a slow model.
-    pub(crate) async fn post(
-        &self,
-        body: &Value,
-        deadline: Option<Instant>,
-    ) -> Result<Value, PlayerError> {
-        let failure = match self.attempt(body).await {
-            Err(failure) if failure.transient => failure,
-            done => return done.map_err(|failure| failure.error),
-        };
-        let retries = self.retry(body, failure.wait);
-        match deadline {
-            Some(deadline) => timeout_at(deadline, retries)
-                .await
-                .unwrap_or(Err(failure.error)),
-            None => retries.await,
-        }
-    }
-
-    async fn retry(&self, body: &Value, mut wait: Option<Duration>) -> Result<Value, PlayerError> {
-        let mut attempt = 0;
-        loop {
-            tokio::time::sleep(wait.unwrap_or(Duration::from_secs(1 << attempt))).await;
-            attempt += 1;
-            match self.attempt(body).await {
-                Err(failure) if failure.transient && attempt < RETRIES => wait = failure.wait,
+    /// Posts until the server replies, with `RETRIES` more attempts if it fails. Only the attempt
+    /// that works spends the turn. If the turn ends during a retry, the result is the server's
+    /// last failure, so that it is not taken for a slow model.
+    pub(crate) async fn post(&self, body: &Value, turn: &mut Turn<'_>) -> Result<Value, Failed> {
+        let mut spent = turn.spent();
+        let mut reply = self.attempt(body).await;
+        for retry in 0..RETRIES {
+            let failure = match reply {
+                Err(failure) if failure.transient => failure,
                 done => return done.map_err(|failure| failure.error),
-            }
+            };
+            let wait = failure.wait.unwrap_or(Duration::from_secs(1 << retry));
+            turn.give_back(turn.spent().saturating_sub(spent) + wait);
+            sleep(wait).await;
+            spent = turn.spent();
+            let left = match turn.limits().turn_time {
+                Some(time) => time.saturating_sub(spent + DEADLINE_MARGIN),
+                None => Duration::MAX,
+            };
+            reply = match timeout(left, self.attempt(body)).await {
+                Ok(reply) => reply,
+                Err(_) => return Err(failure.error),
+            };
         }
+        reply.map_err(|failure| failure.error)
     }
 
     async fn attempt(&self, body: &Value) -> Result<Value, Failure> {
@@ -104,27 +117,38 @@ impl Http {
         let response =
             sent.map_err(|error| transient(format!("no reply from the server: {error}")))?;
         let status = response.status();
+        let wait = retry_after(response.headers());
+        let mut bytes = Vec::new();
+        let read = read(response, &mut bytes).await;
         if status.is_success() {
-            let bytes = response.bytes().await;
-            let bytes =
-                bytes.map_err(|error| transient(format!("the reply was cut off: {error}")))?;
-            return serde_json::from_slice(&bytes).map_err(|error| Failure {
-                error: self.error(&format!("unreadable reply: {error}")),
+            let whole =
+                read.map_err(|error| transient(format!("the reply was cut off: {error}")))?;
+            let json = if whole {
+                serde_json::from_slice(&bytes).map_err(|error| format!("unreadable reply: {error}"))
+            } else {
+                Err(format!("the reply is over {} MB", MAX_REPLY / 1024 / 1024))
+            };
+            return json.map_err(|text| Failure {
+                error: self.error(&text),
                 transient: false,
                 wait: None,
             });
         }
-        let wait = retry_after(response.headers());
-        let text = response.text().await.unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        let error = format!("{status}: {}", server_message(&text));
         Err(Failure {
-            error: self.error(&format!("{status}: {}", server_message(&text))),
+            error: if is_context_full(status, &text) {
+                Failed::ContextFull(self.printable(&error))
+            } else {
+                self.error(&error)
+            },
             transient: is_transient(status),
             wait: wait.map(|seconds| Duration::from_secs(seconds).min(MAX_WAIT)),
         })
     }
 
-    fn error(&self, text: &str) -> PlayerError {
-        PlayerError::technical(self.printable(text))
+    fn error(&self, text: &str) -> Failed {
+        Failed::Turn(PlayerError::technical(self.printable(text)))
     }
 
     /// A server's words without the key, cut to a length the record can keep.
@@ -135,6 +159,30 @@ impl Http {
         };
         text.chars().take(ERROR_CHARS).collect()
     }
+}
+
+/// Reads the body into `bytes`; false if it is longer than `MAX_REPLY`.
+async fn read(mut response: Response, bytes: &mut Vec<u8>) -> reqwest::Result<bool> {
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len() + chunk.len() > MAX_REPLY {
+            return Ok(false);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(true)
+}
+
+fn is_loopback(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    match host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        Ok(address) => address.to_canonical().is_loopback(),
+        Err(_) => host == "localhost",
+    }
+}
+
+fn is_context_full(status: StatusCode, body: &str) -> bool {
+    let body = body.to_lowercase();
+    status == StatusCode::BAD_REQUEST && CONTEXT_FULL.iter().any(|words| body.contains(words))
 }
 
 fn is_transient(status: StatusCode) -> bool {

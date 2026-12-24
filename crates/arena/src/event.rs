@@ -1,6 +1,6 @@
 use benchss_rules::{Color, FenError, Game, Position, RuleSet, RuleSetError};
 use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 /// Something that happened in a match, in the order it happened.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -127,7 +127,7 @@ pub enum ForfeitReason {
 /// Every event of a match, in order.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct MatchRecord {
-    /// The events, from `Started` to `Ended`.
+    /// The events, from `Started` to `Ended`; without `Ended` if the match was cut off.
     pub events: Vec<Event>,
 }
 
@@ -151,7 +151,7 @@ impl MatchRecord {
             _ => None,
         });
         let (variant_json, start_fen) = start.ok_or(RecordError::NoStart)?;
-        let rules = RuleSet::from_json(variant_json)?;
+        let rules = RuleSet::from_saved_json(variant_json)?;
         let mut game = Game::new(Position::from_fen(&rules, start_fen)?);
         for event in &self.events {
             if let Event::Moved { mv, .. } = event {
@@ -187,6 +187,7 @@ pub enum RecordError {
 /// The single path for events: appended to the record and sent to subscribers.
 pub(crate) struct Recorder {
     pub(crate) sender: broadcast::Sender<Event>,
+    pub(crate) moves: watch::Sender<MatchRecord>,
     pub(crate) events: Vec<Event>,
 }
 
@@ -194,13 +195,19 @@ impl Recorder {
     pub(crate) fn new(capacity: usize) -> Recorder {
         Recorder {
             sender: broadcast::Sender::new(capacity),
+            moves: watch::Sender::new(MatchRecord { events: Vec::new() }),
             events: Vec::new(),
         }
     }
 
     pub(crate) fn emit(&mut self, event: Event) {
         let _ = self.sender.send(event.clone());
+        let moved = matches!(event, Event::Moved { .. });
         self.events.push(event);
+        if moved && self.moves.receiver_count() > 0 {
+            let events = self.events.clone();
+            self.moves.send_replace(MatchRecord { events });
+        }
     }
 }
 

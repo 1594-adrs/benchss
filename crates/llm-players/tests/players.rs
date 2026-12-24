@@ -29,15 +29,25 @@ struct Server {
     requests: Arc<Mutex<Vec<Request>>>,
 }
 
-/// Answers each request with the next reply: status, extra header line and body.
+/// Answers each request with the next reply: status, extra header line and body. The header
+/// `x-delay` holds the reply back that many milliseconds.
 async fn serve(replies: Vec<(u16, &'static str, Value)>) -> Server {
+    serve_up_to(usize::MAX, Value::Null, replies).await
+}
+
+/// The same server, but a request with a longer body gets a 400 with `rejection`.
+async fn serve_up_to(
+    limit: usize,
+    rejection: Value,
+    replies: Vec<(u16, &'static str, Value)>,
+) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let requests = Arc::new(Mutex::new(Vec::new()));
     let seen = requests.clone();
     tokio::spawn(async move {
         let mut replies = VecDeque::from(replies);
-        while let Some((status, header, reply)) = replies.pop_front() {
+        while !replies.is_empty() {
             let mut stream = BufReader::new(listener.accept().await.unwrap().0);
             let mut head = String::new();
             while !head.ends_with("\r\n\r\n") {
@@ -50,6 +60,15 @@ async fn serve(replies: Vec<(u16, &'static str, Value)>) -> Server {
             stream.read_exact(&mut body).await.unwrap();
             let body = serde_json::from_slice(&body).unwrap();
             seen.lock().unwrap().push(Request { head, body });
+            let (status, header, reply) = if length > limit {
+                (400, "", rejection.clone())
+            } else {
+                replies.pop_front().unwrap()
+            };
+            if let Some(delay) = header.strip_prefix("x-delay: ") {
+                let delay = delay.trim().parse().unwrap();
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
             if status == CUT_OFF {
                 let cut = "HTTP/1.1 200 X\r\ncontent-length: 99\r\n\r\n{";
                 stream.write_all(cut.as_bytes()).await.unwrap();
@@ -60,7 +79,8 @@ async fn serve(replies: Vec<(u16, &'static str, Value)>) -> Server {
                 "HTTP/1.1 {status} X\r\n{header}connection: close\r\ncontent-length: {}\r\n\r\n{reply}",
                 reply.len()
             );
-            stream.write_all(answer.as_bytes()).await.unwrap();
+            // The player hangs up in the middle of a reply that is too long.
+            let _ = stream.write_all(answer.as_bytes()).await;
         }
     });
     Server { url, requests }
@@ -482,6 +502,21 @@ async fn long_server_errors_are_cut() {
 }
 
 #[tokio::test]
+async fn huge_replies_are_cut_off() {
+    let huge = || Value::String("x".repeat(17 * 1024 * 1024));
+    let server = serve(vec![(200, "", huge()), claude_move("e2e4")]).await;
+    let error = pause(config(Protocol::Anthropic, &server.url), Limits::default()).await;
+    assert_eq!(error.unwrap(), "the reply is over 16 MB");
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+
+    let server = serve(vec![(401, "", huge())]).await;
+    let error = pause(config(Protocol::Anthropic, &server.url), Limits::default()).await;
+    let error = error.unwrap();
+    assert!(error.starts_with("401 Unauthorized: \"xxx"), "{error}");
+    assert_eq!(error.chars().count(), 300);
+}
+
+#[tokio::test]
 async fn abnormal_stops_are_errors() {
     let partial = json!([{ "type": "tool_use", "id": "m", "name": "move", "input": {} }]);
     for (protocol, reply, expected) in [
@@ -578,16 +613,173 @@ async fn busy_servers_are_retried() {
     assert_eq!(server.requests.lock().unwrap().len(), 5);
 }
 
+fn seconds(turn_time: f64) -> Limits {
+    Limits {
+        turn_time: Some(Duration::from_secs_f64(turn_time)),
+        ..Limits::default()
+    }
+}
+
 #[tokio::test]
 async fn a_turn_that_ends_while_retrying_is_the_servers_failure() {
+    let busy = (429, "retry-after: 0\r\n", json!({ "error": "busy" }));
+    let hangs = (200, "x-delay: 60000\r\n", Value::Null);
+    let server = serve(vec![busy, hangs]).await;
+    let config = config(Protocol::Anthropic, &server.url);
+    let record = play_with(config, &[], seconds(0.6)).await;
+    assert_eq!(error(&record), "429 Too Many Requests: busy");
+}
+
+#[tokio::test]
+async fn failed_attempts_and_waits_do_not_spend_the_turn() {
+    let slow = |header, (status, _, reply): (u16, &'static str, Value)| (status, header, reply);
+    let busy = (503, "", json!({ "error": "busy" }));
+    let server = serve(vec![
+        slow("x-delay: 1000\r\n", busy),
+        slow("x-delay: 700\r\n", claude_move("e2e4")),
+    ])
+    .await;
+    let started = Instant::now();
+    let config = config(Protocol::Anthropic, &server.url);
+    let record = play_with(config, &[], seconds(1.5)).await;
+    assert!(started.elapsed() >= Duration::from_millis(2700));
+    assert_eq!(record.result(), Some(&no_move(Color::Black)));
+    let ms = record.events.iter().find_map(|event| match event {
+        Event::Moved { ms, .. } => *ms,
+        _ => None,
+    });
+    assert!((700..1700).contains(&ms.unwrap()), "{ms:?}");
+}
+
+fn messages(server: &Server) -> Vec<Vec<Value>> {
+    let requests = server.requests.lock().unwrap();
+    let messages = |request: &Request| request.body["messages"].as_array().unwrap().clone();
+    requests.iter().map(messages).collect()
+}
+
+#[tokio::test]
+async fn a_full_context_starts_a_new_conversation() {
+    let long = "x".repeat(4000);
+    let error = |message: &str| json!({ "error": { "message": message } });
+    let anthropic = "prompt is too long: 215000 tokens > 200000 maximum";
+    let coded = json!({ "error": { "message": "Too big.", "code": "context_length_exceeded" } });
+    let openai = "This model's maximum context length is 8192 tokens. However, you requested 9000";
+    let llama = "the request exceeds the available context size. try increasing the context size";
+    for (protocol, rejection) in [
+        (Protocol::Anthropic, error(anthropic)),
+        (Protocol::OpenAi, coded),
+        (
+            Protocol::OpenAi,
+            json!({ "object": "error", "message": openai }),
+        ),
+        (Protocol::Text, error(llama)),
+    ] {
+        let turn = |mv: &str, said: &str| match protocol {
+            Protocol::Anthropic => claude(
+                "tool_use",
+                json!([
+                    { "type": "text", "text": said },
+                    { "type": "tool_use", "id": mv, "name": "move", "input": { "move": mv } },
+                ]),
+            ),
+            Protocol::OpenAi => {
+                let call = chat_call(mv, "move", &json!({ "move": mv }).to_string());
+                chat(
+                    "tool_calls",
+                    json!({ "content": said, "tool_calls": [call] }),
+                )
+            }
+            Protocol::Text => chat("stop", json!({ "content": format!("{said}\nmove {mv}") })),
+        };
+        let replies = vec![turn("e2e4", &long), turn("g1f3", ""), turn("f1c4", "")];
+        let server = serve_up_to(5000, rejection, replies).await;
+        let record = play(config(protocol, &server.url), &["e7e5", "b8c6"]).await;
+        assert_eq!(record.result(), Some(&no_move(Color::Black)));
+        assert_eq!(record.game().unwrap().moves().len(), 5, "{protocol:?}");
+        let sent = messages(&server);
+        assert_eq!(sent.len(), 4, "{protocol:?}");
+        assert_eq!(sent[2].len(), sent[0].len());
+        let prompt = sent[2].last().unwrap().to_string();
+        assert!(prompt.contains("Opponent played e7e5. Your move."));
+        assert!(sent[3].starts_with(&sent[2]), "{protocol:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_conversation_keeps_the_calls_already_counted() {
+    let thinks = json!([
+        { "type": "text", "text": "x".repeat(4000) },
+        { "type": "tool_use", "id": "b", "name": "board", "input": {} },
+    ]);
+    let looks = json!([{ "type": "tool_use", "id": "l", "name": "legal_moves", "input": {} }]);
+    let replies = vec![
+        claude("tool_use", thinks),
+        claude("tool_use", looks),
+        claude_move("e2e4"),
+    ];
+    let rejection = json!({ "error": { "message": "prompt is too long" } });
+    let server = serve_up_to(5000, rejection, replies).await;
     let limits = Limits {
-        turn_time: Some(Duration::from_millis(600)),
+        tool_calls: 3,
         ..Limits::default()
     };
-    let busy = (429, "retry-after: 60\r\n", json!({ "error": "busy" }));
-    let server = serve(vec![busy]).await;
     let record = play_with(config(Protocol::Anthropic, &server.url), &[], limits).await;
-    assert_eq!(error(&record), "429 Too Many Requests: busy");
+    assert_eq!(record.result(), Some(&no_move(Color::Black)));
+    let names: Vec<&str> = calls(&record).iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["board", "legal_moves", "move"]);
+    let sent = messages(&server);
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[2], sent[0]);
+    assert!(sent[3][2].to_string().contains("1 call left. Call move."));
+}
+
+/// The error that pauses the first turn.
+async fn pause(config: LlmConfig, limits: Limits) -> Option<String> {
+    let rules = RuleSet::standard();
+    let white = Seat {
+        player: Box::new(LlmPlayer::new(config, rules.clone()).unwrap()),
+        limits,
+    };
+    let black = Seat {
+        player: Box::new(Black(VecDeque::new())),
+        limits,
+    };
+    let mut game = Match::new(rules.start(), white, black);
+    let (_retrier, stopper, mut events) = (game.retrier(), game.stopper(), game.events());
+    tokio::spawn(game.run());
+    while let Ok(event) = events.recv().await {
+        if let Event::Paused { error, .. } = event {
+            stopper.stop();
+            return Some(error);
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn a_context_that_is_full_twice_is_a_technical_error() {
+    let rejection = json!({ "error": { "message": "prompt is too long" } });
+    let server = serve_up_to(0, rejection, vec![claude_move("e2e4")]).await;
+    let error = pause(config(Protocol::Anthropic, &server.url), Limits::default()).await;
+    assert_eq!(error.unwrap(), "400 Bad Request: prompt is too long");
+    assert_eq!(server.requests.lock().unwrap().len(), 2);
+
+    let full = || claude("model_context_window_exceeded", json!([]));
+    let server = serve(vec![full(), full(), claude_move("e2e4")]).await;
+    let error = pause(config(Protocol::Anthropic, &server.url), Limits::default()).await;
+    let expected = "the model stopped: model_context_window_exceeded";
+    assert_eq!(error.unwrap(), expected);
+    assert_eq!(server.requests.lock().unwrap().len(), 2);
+
+    let slow = (200, "x-delay: 1000\r\n", full().2);
+    let server = serve(vec![
+        slow,
+        (200, "x-delay: 1000\r\n", claude_move("e2e4").2),
+    ])
+    .await;
+    let config = config(Protocol::Anthropic, &server.url);
+    let record = play_with(config, &[], seconds(1.6)).await;
+    assert_eq!(record.result(), Some(&no_move(Color::Black)));
 }
 
 #[test]
@@ -598,6 +790,35 @@ fn bad_configurations_are_rejected() {
             new(config(Protocol::OpenAi, url)),
             LlmError::InvalidUrl(_)
         ));
+    }
+    for url in [
+        "http://api.openai.com/v1",
+        "http://192.168.1.5:8080",
+        "http://[2001:db8::1]",
+        "http://localhost.example.com",
+        "http://127.0.0.1.example.com",
+        "http://0.0.0.0",
+        "HTTP://API.OPENAI.COM",
+        "http://localhost@example.com",
+    ] {
+        let mut remote = config(Protocol::OpenAi, url);
+        assert!(matches!(new(remote.clone()), LlmError::ExposedKey), "{url}");
+        for no_key in [None, Some(String::new())] {
+            remote.api_key = no_key;
+            assert!(LlmPlayer::new(remote.clone(), RuleSet::standard()).is_ok());
+        }
+    }
+    for url in [
+        "https://api.openai.com/v1",
+        "http://localhost:11434/v1",
+        "http://LOCALHOST",
+        "http://127.0.0.1:1",
+        "http://127.8.0.1",
+        "http://[::1]:8080",
+        "http://[::ffff:127.0.0.1]",
+    ] {
+        let config = config(Protocol::OpenAi, url);
+        assert!(LlmPlayer::new(config, RuleSet::standard()).is_ok(), "{url}");
     }
     let mut bad_key = config(Protocol::OpenAi, "http://localhost");
     bad_key.api_key = Some("a\nb".into());

@@ -3,6 +3,7 @@ use super::*;
 struct Setup {
     game: Game,
     recorder: Recorder,
+    given_back: AtomicU64,
 }
 
 impl Setup {
@@ -14,11 +15,12 @@ impl Setup {
         Setup {
             game,
             recorder: Recorder::new(16),
+            given_back: AtomicU64::new(0),
         }
     }
 
     fn turn(&mut self, limits: Limits) -> Turn<'_> {
-        Turn::new(&mut self.game, limits, &mut self.recorder)
+        Turn::new(&mut self.game, limits, &mut self.recorder, &self.given_back)
     }
 
     fn snapshot(&self) -> (String, Vec<Move>) {

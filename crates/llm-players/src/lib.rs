@@ -9,19 +9,15 @@ mod protocol;
 
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
 
 use benchss_arena::{Player, PlayerError, Turn, intro, turn_prompt};
 use benchss_rules::RuleSet;
 use serde_json::Value;
-use tokio::time::Instant;
 
 use crate::http::Http;
 
 const NUDGE: &str = "Call move to finish your turn.";
 const MAX_SILENT_REPLIES: u32 = 3;
-/// How long before the turn runs out a retry gives up, so that its error arrives first.
-const DEADLINE_MARGIN: Duration = Duration::from_millis(100);
 
 /// How to talk to the model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +53,9 @@ pub enum LlmError {
     /// The base URL is not an HTTP URL.
     #[error("invalid base URL \"{0}\"")]
     InvalidUrl(String),
+    /// The API key would travel unencrypted to another computer.
+    #[error("the address must start with https:// to send a key to another computer")]
+    ExposedKey,
     /// The API key has characters that cannot go in a header.
     #[error("the API key has invalid characters")]
     InvalidKey,
@@ -74,6 +73,23 @@ pub struct LlmPlayer {
     rules: Arc<RuleSet>,
     http: Http,
     messages: Vec<Value>,
+}
+
+/// Why a request got no reply to act on.
+enum Failed {
+    /// The conversation is longer than the model can read; the server's words.
+    ContextFull(String),
+    /// Anything else, which ends the turn.
+    Turn(PlayerError),
+}
+
+impl From<Failed> for PlayerError {
+    fn from(failed: Failed) -> PlayerError {
+        match failed {
+            Failed::ContextFull(message) => PlayerError::technical(message),
+            Failed::Turn(error) => error,
+        }
+    }
 }
 
 /// One tool call asked for by the model.
@@ -116,27 +132,42 @@ impl LlmPlayer {
         played
     }
 
+    async fn ask(&self, intro: &str, turn: &mut Turn<'_>) -> Result<Reply, Failed> {
+        let effort = self.effort.as_deref();
+        let body = self
+            .protocol
+            .request(&self.model, effort, intro, &self.messages);
+        let response = self.http.post(&body, turn).await?;
+        self.protocol.reply(&response).map_err(|failed| {
+            let Failed::Turn(error) = failed else {
+                return failed;
+            };
+            Failed::Turn(PlayerError {
+                message: self.http.printable(&error.message),
+                ..error
+            })
+        })
+    }
+
     async fn converse(&mut self, turn: &mut Turn<'_>) -> Result<(), PlayerError> {
-        let deadline = turn
-            .limits()
-            .turn_time
-            .map(|time| Instant::now() + time.saturating_sub(DEADLINE_MARGIN));
         let intro = intro(&self.rules, turn.color(), turn.limits());
         self.protocol
             .push_user(&mut self.messages, &turn_prompt(turn));
         let mut silent = 0;
+        let mut started_over = false;
         while !turn.over() {
-            let body =
-                self.protocol
-                    .request(&self.model, self.effort.as_deref(), &intro, &self.messages);
-            let response = self.http.post(&body, deadline).await?;
-            let reply = self
-                .protocol
-                .reply(&response)
-                .map_err(|error| PlayerError {
-                    message: self.http.printable(&error.message),
-                    ..error
-                })?;
+            let spent = turn.spent();
+            let reply = match self.ask(&intro, turn).await {
+                Err(Failed::ContextFull(_)) if !started_over => {
+                    started_over = true;
+                    turn.give_back(turn.spent().saturating_sub(spent));
+                    self.messages.clear();
+                    self.protocol
+                        .push_user(&mut self.messages, &turn_prompt(turn));
+                    continue;
+                }
+                reply => reply?,
+            };
             for text in reply.said.iter().filter(|text| !text.trim().is_empty()) {
                 turn.say(text);
             }
