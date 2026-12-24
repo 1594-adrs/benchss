@@ -170,3 +170,33 @@ fn clone_simulates_without_touching_the_original() {
     assert!(g.moves().is_empty());
     assert_eq!(sim.position().side_to_move(), Color::Black);
 }
+
+#[test]
+fn algebraic_notation() {
+    let san = |fen: &str, mv: &str| {
+        let position = Position::from_fen(&RuleSet::standard(), fen).unwrap();
+        position.san(mv.parse().unwrap()).unwrap()
+    };
+    for (fen, mv, expected) in [
+        ("4k3/8/8/8/8/8/4P3/4K1N1 w - - 0 1", "e2e4", "e4"),
+        ("4k3/8/8/8/8/8/4P3/4K1N1 w - - 0 1", "g1f3", "Nf3"),
+        ("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1", "e4d5", "exd5"),
+        ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6", "exd6"),
+        ("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", "e1g1", "O-O"),
+        ("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", "e1c1", "O-O-O"),
+        ("8/P7/8/8/8/8/k7/4K3 w - - 0 1", "a7a8n", "a8=N"),
+        ("1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7b8q", "axb8=Q+"),
+        ("4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1", "b1d2", "Nbd2"),
+        ("4k3/8/8/N7/8/8/8/N3K3 w - - 0 1", "a1b3", "N1b3"),
+        ("1k6/8/8/8/4Q2Q/8/K7/7Q w - - 0 1", "h4e1", "Qh4e1"),
+        ("4k3/8/8/8/8/8/3N4/4K1N1 w - - 0 1", "g1f3", "Ngf3"),
+        ("6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1", "a1a8", "Ra8#"),
+    ] {
+        assert_eq!(san(fen, mv), expected, "{fen}");
+    }
+    // The knight on d2 is pinned, so it is not a rival of the other one.
+    let pinned = "4k3/8/8/8/1b6/8/3N4/4K1N1 w - - 0 1";
+    assert_eq!(san(pinned, "g1f3"), "Nf3");
+    let start = RuleSet::standard().start();
+    assert!(start.san("e2e5".parse().unwrap()).is_err());
+}

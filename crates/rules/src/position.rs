@@ -229,6 +229,67 @@ impl Position {
         Ok(next)
     }
 
+    /// `mv` in algebraic notation, such as `Nf3`, `exd5`, `O-O` or `a8=Q#`, or an error if it is
+    /// not legal here. A piece of the variant uses its own letter.
+    pub fn san(&self, mv: Move) -> Result<String, IllegalMove> {
+        let next = self.play(mv)?;
+        let piece = self.piece_at(mv.from).ok_or(IllegalMove(mv))?;
+        let castle = CASTLES
+            .iter()
+            .find(|c| c.king == mv.from && c.king_to == mv.to && is(Some(piece), c.color, 'k'));
+        let pawn = is(Some(piece), piece.color, 'p');
+        let mut san = String::new();
+        if let Some(castle) = castle {
+            san.push_str(if castle.king_to.file() > castle.king.file() {
+                "O-O"
+            } else {
+                "O-O-O"
+            });
+        } else {
+            let captures =
+                self.piece_at(mv.to).is_some() || (pawn && mv.from.file() != mv.to.file());
+            let file = char::from(b'a' + mv.from.file());
+            if pawn {
+                if captures {
+                    san.push(file);
+                }
+            } else {
+                san.push(piece.letter.to_char().to_ascii_uppercase());
+                let rivals: Vec<Square> = self
+                    .legal_moves()
+                    .iter()
+                    .filter(|other| other.to == mv.to && other.from != mv.from)
+                    .filter(|other| self.piece_at(other.from) == Some(piece))
+                    .map(|other| other.from)
+                    .collect();
+                let same_file = rivals.iter().any(|sq| sq.file() == mv.from.file());
+                let same_rank = rivals.iter().any(|sq| sq.rank() == mv.from.rank());
+                if !rivals.is_empty() && (!same_file || same_rank) {
+                    san.push(file);
+                }
+                if same_file {
+                    san.push(char::from(b'1' + mv.from.rank()));
+                }
+            }
+            if captures {
+                san.push('x');
+            }
+            san.push_str(&mv.to.to_string());
+            if let Some(letter) = mv.promotion {
+                san.push('=');
+                san.push(letter.to_char().to_ascii_uppercase());
+            }
+        }
+        if next.is_check() {
+            san.push(if next.legal_moves().is_empty() {
+                '#'
+            } else {
+                '+'
+            });
+        }
+        Ok(san)
+    }
+
     /// Whether the side to move is in check.
     pub fn is_check(&self) -> bool {
         self.king_attacked(self.side)
