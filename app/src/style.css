@@ -223,6 +223,7 @@ form > footer .error { flex-basis: 100%; }
 .black .cell { grid-column: 1; }
 .black:has(.number) .cell { grid-column: 3; }
 .black .cell { border-left: 1px solid var(--rule); }
+.black:has(.number):not(.open)::after { content: ""; grid-area: 1 / 2; border-bottom: 1px solid var(--rule); }
 .black.open:not(:has(.number))::before { content: ""; background: var(--wash); border-bottom: 1px solid var(--rule); }
 .turn:is(.open, :has(> .cell > .log[open]:not(.plain))) .cell { grid-column: 2 / -1; }
 .head { position: relative; display: flex; align-items: center; gap: 0.5rem; }
