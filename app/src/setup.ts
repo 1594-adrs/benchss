@@ -74,8 +74,9 @@ export function initSetup(start: (config: MatchConfig) => Promise<void>) {
     error.textContent = "";
     try {
       const config = { variant_json: resuming ? null : variant.json(), white: white.read(), black: black.read() };
-      if (!resuming) remember();
       await start(config);
+      // Only now is it sure that no key was pasted instead of the name of its variable.
+      if (!resuming) remember();
     } catch (reason) {
       error.textContent = String(reason);
     } finally {

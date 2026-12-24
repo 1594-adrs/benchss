@@ -149,9 +149,9 @@ impl SeatConfig {
                     Some(name) if !is_variable_name(&name) => {
                         return Err("Write the name of the environment variable that holds the key, not the key itself.".into());
                     }
-                    Some(name) => Some(std::env::var(&name).map_err(|_| {
-                        format!("The environment variable {name} is not set. Set it and restart Benchss.")
-                    })?),
+                    Some(name) => Some(std::env::var(&name).map_err(
+                        |_| "The environment variable for the key is not set. Set it and restart Benchss.",
+                    )?),
                     None => None,
                 };
                 let config = LlmConfig {

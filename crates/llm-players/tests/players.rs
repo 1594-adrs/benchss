@@ -805,6 +805,13 @@ fn bad_configurations_are_rejected() {
         ));
     }
     for url in [
+        "http://localhost@example.com",
+        "https://:secret@example.com",
+    ] {
+        let error = new(config(Protocol::OpenAi, url));
+        assert!(matches!(error, LlmError::Credentials), "{url}");
+    }
+    for url in [
         "http://api.openai.com/v1",
         "http://192.168.1.5:8080",
         "http://[2001:db8::1]",
@@ -812,7 +819,6 @@ fn bad_configurations_are_rejected() {
         "http://127.0.0.1.example.com",
         "http://0.0.0.0",
         "HTTP://API.OPENAI.COM",
-        "http://localhost@example.com",
     ] {
         let mut remote = config(Protocol::OpenAi, url);
         assert!(matches!(new(remote.clone()), LlmError::ExposedKey), "{url}");

@@ -96,9 +96,16 @@ pub struct Notation {
     check: bool,
 }
 
+/// Describes a variant; one from a saved match may have longer texts than a new one.
 #[tauri::command]
-pub fn check_variant(json: Option<String>) -> Result<Variant, String> {
-    Ok(describe(&rules(json.as_deref())?))
+pub fn check_variant(json: Option<String>, saved: bool) -> Result<Variant, String> {
+    let rules = match json {
+        Some(json) if saved => {
+            RuleSet::from_saved_json(&json).map_err(|error| error.to_string())?
+        }
+        json => rules(json.as_deref())?,
+    };
+    Ok(describe(&rules))
 }
 
 pub(crate) fn describe(rules: &Arc<RuleSet>) -> Variant {

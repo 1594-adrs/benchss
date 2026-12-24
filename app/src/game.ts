@@ -95,6 +95,7 @@ export function show(chosen: Options = {}) {
 
 export function close() {
   clearTimeout(timer);
+  stopWaiting();
   players.stopClock();
   steps = [];
   open = [];
@@ -138,6 +139,7 @@ export function fill(events: MatchEvent[]) {
 
 /** Adds an event of a live match. */
 export function record(event: MatchEvent) {
+  if (!("Retrying" in event)) stopWaiting();
   apply(event);
   if ("Started" in event) {
     shown = 0;
@@ -161,8 +163,33 @@ export function record(event: MatchEvent) {
     timeBar.hidden = true;
     fail(`${nameOf(event.Paused.color)} could not play. ${event.Paused.error}`);
     drawNotes();
+  } else if ("Resumed" in event) {
+    draw();
   } else {
     addNote(event);
+  }
+}
+
+function wait(color: Color, ms: number) {
+  if (options.tellTurns) {
+    say(`${nameOf(color)} is waiting for its service`, `The last request failed. Trying again in ${players.duration(ms)}.`);
+  }
+  // Only the waits of a model behind an API are given back to its turn.
+  if (options.seats?.[color].player.kind === "llm") {
+    players.holdClock(ms);
+    timeBar.querySelector("i")?.getAnimations().forEach((animation) => animation.pause());
+  }
+  clearTimeout(waiting);
+  waiting = setTimeout(() => {
+    stopWaiting();
+    tellTurn();
+  }, ms);
+}
+
+function stopWaiting() {
+  clearTimeout(waiting);
+  for (const animation of timeBar.querySelector("i")?.getAnimations() ?? []) {
+    if (animation.playState === "paused") animation.play();
   }
 }
 
@@ -215,7 +242,7 @@ function takenBy(fen: string, mv: string): string | undefined {
 async function showVariant() {
   const mine = steps;
   showPieces([]);
-  const { pieces } = await checkVariant(variant).catch(() => ({ pieces: [] }));
+  const { pieces } = await checkVariant(variant, true).catch(() => ({ pieces: [] }));
   if (mine !== steps || !pieces.length) return;
   showPieces(pieces);
   draw();
@@ -233,6 +260,7 @@ async function annotate(first: number) {
     const step = played[index];
     if (!step) return;
     Object.assign(step, move);
+    if (step.check && step === mine[mine.length - 1] && turn && isHuman(turn)) tellTurn();
     buttons[mine.indexOf(step) - 1]?.firstChild?.replaceWith(step.san);
     if (step !== mine[shown]) return;
     board.markCheck(step.check);
@@ -287,12 +315,7 @@ function addNote(event: MatchEvent) {
     if (event.ToolCalled.name === "simulate") previews += 1;
     tellTurn();
   }
-  if ("Retrying" in event && options.tellTurns) {
-    const { color, ms } = event.Retrying;
-    say(`${nameOf(color)} is waiting for its service`, `The last request failed. Trying again in ${players.duration(ms)}.`);
-    clearTimeout(waiting);
-    waiting = setTimeout(tellTurn, ms);
-  }
+  if ("Retrying" in event) wait(event.Retrying.color, event.Retrying.ms);
   if (!showsOpenTurn()) return;
   if (thinking.dataset.turn !== "open") {
     drawNotes();
@@ -416,7 +439,7 @@ function drawNotes() {
   if (!thinks && now.ms !== null) heading.append(make("span", "time", players.duration(now.ms)));
   const fen = steps[index - 1]?.fen ?? "";
   const body = thinks ? open.flatMap((event) => note(event, variant, fen) ?? []) : notes(now.notes, variant, fen);
-  thinking.replaceChildren(heading, make("p", "by", now.names[color]), ...body);
+  thinking.replaceChildren(heading, make("p", "by", (steps[index - 1] ?? now).names[color]), ...body);
   if (!thinks && !body.length) thinking.append(make("p", "by", "This player left no notes on this move."));
   thinking.scrollTop = thinks ? thinking.scrollHeight : 0;
 }

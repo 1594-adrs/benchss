@@ -53,6 +53,9 @@ pub enum LlmError {
     /// The base URL is not an HTTP URL.
     #[error("invalid base URL \"{0}\"")]
     InvalidUrl(String),
+    /// The address holds a user name or password, which would be saved with the match.
+    #[error("the address must not hold a user name or password")]
+    Credentials,
     /// The API key would travel unencrypted to another computer.
     #[error("the address must start with https:// to send a key to another computer")]
     ExposedKey,

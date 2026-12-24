@@ -73,9 +73,10 @@ async fn bad_configurations_explain_themselves() {
     let engine = json!({
         "kind": "uci", "path": "no-such-engine", "options": [["Hash", "16"]], "search": { "depth": 1 }
     });
-    let config = config(llm(Some("BENCHSS_NO_SUCH_KEY")), engine);
+    let config = config(llm(Some("gsk_a_key_shaped_like_a_name")), engine);
     let error = config.white.seat(&rules, &asks).await.err().unwrap();
-    assert!(error.contains("BENCHSS_NO_SUCH_KEY is not set"));
+    assert!(error.starts_with("The environment variable for the key is not set"));
+    assert!(!error.contains("gsk_"), "{error}");
     let error = config.black.seat(&rules, &asks).await.err().unwrap();
     assert!(error.starts_with("cannot run the engine: "));
     for pasted in ["sk-ant-api03-secret", "a b", "", "1A", "Ñ", "A=B"] {
@@ -89,7 +90,18 @@ async fn bad_configurations_explain_themselves() {
     let config = self::config(remote, json!({ "kind": "human" }));
     let error = config.white.seat(&rules, &asks).await.err().unwrap();
     assert!(error.contains("must start with https://"), "{error}");
-    assert!(check_variant(Some("{}".into())).is_err());
+    assert!(check_variant(Some("{}".into()), false).is_err());
+}
+
+#[test]
+fn the_long_texts_of_an_old_record_still_load() {
+    let json = json!({
+        "name": "old", "start_fen": "a3k3/8/8/8/8/8/8/4K3 w - - 0 1",
+        "pieces": [{ "letter": "a", "name": "Archer", "betza": "W", "description": "x".repeat(301) }],
+    })
+    .to_string();
+    assert!(check_variant(Some(json.clone()), false).is_err());
+    assert_eq!(check_variant(Some(json), true).unwrap().pieces.len(), 1);
 }
 
 #[tokio::test]

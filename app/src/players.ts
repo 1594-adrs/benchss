@@ -21,6 +21,8 @@ let current = true;
 let running: Color | null = null;
 let limit: number | null = null;
 let start = 0;
+/** Until then the clock stands still. */
+let heldUntil = 0;
 
 export const other = (color: Color): Color => (color === "White" ? "Black" : "White");
 
@@ -67,7 +69,7 @@ function render() {
     const thinks = current && running === color;
     const time = make("span", "clock");
     if (thinks) {
-      const elapsed = (performance.now() - start) / 1000;
+      const elapsed = Math.max(0, Math.max(performance.now(), heldUntil) - start) / 1000;
       time.textContent = clock(elapsed);
       if (limit) time.append(make("small", "", ` of ${clock(limit)}`));
       time.classList.add("on");
@@ -99,7 +101,14 @@ export function startClock(color: Color, seconds: number | null) {
   running = color;
   limit = seconds;
   start = performance.now();
+  heldUntil = 0;
   render();
+}
+
+/** Stops the clock for a wait that does not count against the player. */
+export function holdClock(ms: number) {
+  heldUntil = performance.now() + ms;
+  start += ms;
 }
 
 export function stopClock() {

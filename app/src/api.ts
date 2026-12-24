@@ -55,7 +55,8 @@ export interface Notation {
   check: boolean;
 }
 
-export const checkVariant = (json: string | null) => invoke<Variant>("check_variant", { json });
+export const checkVariant = (json: string | null, saved = false) =>
+  invoke<Variant>("check_variant", { json, saved });
 
 export const writeMoves = (variantJson: string, fen: string, moves: string[]) =>
   invoke<Notation[]>("notation", { variantJson, fen, moves });

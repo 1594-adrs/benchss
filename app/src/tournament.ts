@@ -359,7 +359,7 @@ function showMatch(n: number) {
 }
 
 /** Starts or continues a tournament; from its first update, everything on screen follows the channel. */
-async function run(command: string, args: Record<string, unknown>, failed: HTMLElement) {
+async function run(command: string, args: Record<string, unknown>, failed: HTMLElement): Promise<boolean> {
   const section = byId("tournament");
   failed.textContent = "";
   section.inert = true;
@@ -367,9 +367,11 @@ async function run(command: string, args: Record<string, unknown>, failed: HTMLE
   orient("White");
   try {
     await invoke(command, { ...args, updates: new Channel<Update>(onUpdate) });
+    return true;
   } catch (reason) {
     nav.lock(false);
     failed.textContent = String(reason);
+    return false;
   } finally {
     section.inert = false;
   }
@@ -466,8 +468,8 @@ async function start() {
       players: entrants.map(({ name, seat }) => ({ name: name.value.trim(), seat: seat.read() })),
       games_per_pair: perPair.valueAsNumber,
     };
-    remember(config.players);
-    await run("start_tournament", { config }, setupError);
+    // Only then is it sure that no key was pasted instead of the name of its variable.
+    if (await run("start_tournament", { config }, setupError)) remember(config.players);
   } catch (reason) {
     setupError.textContent = String(reason);
   } finally {

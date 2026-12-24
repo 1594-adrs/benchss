@@ -57,6 +57,9 @@ impl Http {
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https"))
             .ok_or_else(|| LlmError::InvalidUrl(base_url.to_owned()))?;
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(LlmError::Credentials);
+        }
         let key = key.filter(|key| !key.is_empty());
         if key.is_some() && url.scheme() == "http" && !is_loopback(&url) {
             return Err(LlmError::ExposedKey);

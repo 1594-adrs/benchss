@@ -25,6 +25,8 @@ let seats: Record<Color, SeatConfig> | null = null;
 let turn: Color | null = null;
 let ending = "";
 let stopped = false;
+/** Why the last moves are not on disk yet. */
+let unsaved = "";
 let file = "";
 let opening: Unfinished | null = null;
 let resuming: Unfinished | null = null;
@@ -53,6 +55,7 @@ function onEvent(event: MatchEvent) {
     retryButton.hidden = false;
   }
   game.record(event);
+  if ("TurnStarted" in event && unsaved) game.fail(unsaved);
   if ("Ended" in event) stopped = event.Ended.result === "Stopped";
   if ("Ended" in event) finish(describeResult(event.Ended.result).replace(/\.$/, ""));
 }
@@ -68,6 +71,7 @@ function onMessage(message: Message) {
       break;
     case "saved":
       // Also sent in the middle of a match, once a move can be saved again.
+      unsaved = "";
       if (turn) game.fail("");
       else {
         game.say(ending, `${moves(game.count())}. Saved.`);
@@ -76,7 +80,8 @@ function onMessage(message: Message) {
       }
       break;
     case "unsaved":
-      game.fail(message.message);
+      unsaved = message.message;
+      game.fail(unsaved);
       break;
     case "failed":
       if (turn) finish("The match broke down");
@@ -107,6 +112,7 @@ async function start(config: MatchConfig) {
   game.show({ live: true, seats, tellTurns: true });
   game.fill(resuming?.events.filter((event) => !("Ended" in event)) ?? []);
   stopped = false;
+  unsaved = "";
   againButton.hidden = true;
   goOnButton.hidden = true;
   retryButton.hidden = true;
