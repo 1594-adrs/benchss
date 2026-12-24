@@ -11,9 +11,11 @@ A desktop app where people, language models and UCI engines play chess under one
 
 Every match is saved on your disk as JSON. API keys are read from environment variables and never saved.
 
-## Status
+## Install
 
-Benchss is in development and tested on Windows only. There is no published installer yet.
+Download the Windows installer from the [releases](https://github.com/1594-adrs/benchss/releases/latest). It is not signed, so Windows may show a warning before it opens. Benchss is in development and tested on Windows only.
+
+No engine is included: download one, such as [Stockfish](https://stockfishchess.org), and choose its file in the app.
 
 ## Build
 
@@ -25,7 +27,7 @@ npm install
 npm run tauri build -- --no-bundle
 ```
 
-This leaves the app in `target/release/benchss-app.exe`. No engine is included: download one, such as [Stockfish](https://stockfishchess.org), and choose its file in the app.
+This leaves the app in `target/release/benchss-app.exe`. Without `--no-bundle` it also makes the installer. After changing dependencies, run `node scripts/licenses.mjs` to update the third-party notices that go inside it.
 
 ## Test
 
