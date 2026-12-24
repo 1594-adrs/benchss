@@ -106,13 +106,11 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; paddi
 .rank { right: calc(100% + 0.55rem); }
 .file { top: calc(100% + 0.5rem); }
 
-/* Pieces are 1em wide. Their colours reach the shared drawings in pieces.svg. */
+/* Pieces are 1em wide. */
 .piece { display: inline-block; flex: none; width: 1em; height: 1em; }
-.piece svg { display: block; width: 100%; height: 100%; overflow: visible; stroke-linejoin: round; stroke-linecap: round; }
-.piece.white { --piece: #f8edd3; --piece-line: #2b1a12; --piece-detail: #80603d; --piece-shade: rgb(140 95 40 / 0.3); }
-.piece.black { --piece: #6e2f1a; --piece-line: #23100a; --piece-detail: #e8b48e; --piece-shade: rgb(0 0 0 / 0.3); }
-.piece text { font-family: var(--display); font-size: 36px; font-weight: 700; text-anchor: middle; fill: var(--piece-line); }
-.piece.black text { fill: #fbe9d8; }
+.piece svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.piece text { font-family: var(--display); font-size: 19px; font-weight: 700; text-anchor: middle; fill: #000; }
+.piece.black text { fill: #fff; }
 
 #pieces { display: flex; flex-wrap: wrap; gap: 0.4rem 1.5rem; padding: 0.5rem 0 0 1.35rem; }
 #pieces:empty { display: none; }

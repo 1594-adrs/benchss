@@ -91,15 +91,15 @@ export function piece(symbol: string): HTMLElement {
   const letter = symbol.toLowerCase();
   const standard = letter in NAMES;
   const drawing = document.createElementNS(SVG, "svg");
-  drawing.setAttribute("viewBox", "0 0 100 100");
+  drawing.setAttribute("viewBox", "0 0 45 45");
   drawing.setAttribute("aria-hidden", "true");
   const shape = document.createElementNS(SVG, "use");
-  shape.setAttribute("href", `#piece-${standard ? letter : "new"}`);
+  shape.setAttribute("href", `#piece-${symbol === letter ? "b" : "w"}${standard ? letter : "new"}`);
   drawing.append(shape);
   if (!standard) {
     const mark = document.createElementNS(SVG, "text");
-    mark.setAttribute("x", "50");
-    mark.setAttribute("y", "54");
+    mark.setAttribute("x", "22.5");
+    mark.setAttribute("y", "29");
     mark.textContent = letter.toUpperCase();
     drawing.append(mark);
   }
