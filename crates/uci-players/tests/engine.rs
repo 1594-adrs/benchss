@@ -31,6 +31,8 @@ fn fake(mode: &str) -> PathBuf {
         .join(mode)
         .with_extension(std::env::consts::EXE_EXTENSION);
     std::fs::copy(built, &copy).unwrap();
+    // The folder outlives the run, and with it the mark that "dies-once" leaves.
+    let _ = std::fs::remove_file(copy.with_extension("died"));
     copy
 }
 
