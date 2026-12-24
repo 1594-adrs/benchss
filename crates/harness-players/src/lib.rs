@@ -1,8 +1,10 @@
-//! Claude Code as a player: each turn runs one `claude -p` that plays through a local MCP server.
+//! Coding agents as players, through a local MCP server: Claude Code, with one `claude -p` per
+//! turn, and any agent that a person runs and connects.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod external;
 mod mcp;
 
 use std::io;
@@ -20,6 +22,8 @@ use tokio::process::{ChildStdout, Command};
 use tokio::time::timeout;
 
 use crate::mcp::Server;
+
+pub use external::{ExternalPlayer, ExternalServer};
 
 const SETTLE_TIME: Duration = Duration::from_millis(100);
 const MAX_LINE: usize = 16 * 1024 * 1024;

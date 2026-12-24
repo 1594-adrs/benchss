@@ -3,7 +3,7 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use benchss_arena::{Turn, tool_defs};
+use benchss_arena::{ToolDef, Turn, tool_defs};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -16,9 +16,9 @@ const MAX_HEAD: u64 = 64 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
 const NOT_FOUND: i32 = -32601;
 
-/// The MCP server of one turn; dropping it closes the port and every connection.
+/// A local MCP server; dropping it closes the port and every connection.
 pub(crate) struct Server {
-    url: String,
+    pub(crate) url: String,
     token: String,
     requests: mpsc::Receiver<Request>,
     _tasks: JoinSet<()>,
@@ -26,20 +26,25 @@ pub(crate) struct Server {
 
 /// A JSON-RPC message waiting for its answer; `None` answers a notification.
 pub(crate) struct Request {
-    message: Value,
-    reply: oneshot::Sender<Option<Value>>,
+    pub(crate) message: Value,
+    pub(crate) reply: oneshot::Sender<Option<Value>>,
 }
 
 impl Server {
     pub(crate) async fn start() -> io::Result<Server> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let url = format!("http://{}/mcp", listener.local_addr()?);
         // RandomState is seeded by the operating system, so two of its hashes make a secret.
         let token = format!(
             "{:016x}{:016x}",
             RandomState::new().hash_one(0),
             RandomState::new().hash_one(1)
         );
+        Server::open(0, token).await
+    }
+
+    /// Listens on a port of this computer, or on any free one for 0.
+    pub(crate) async fn open(port: u16, token: String) -> io::Result<Server> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        let url = format!("http://{}/mcp", listener.local_addr()?);
         let (sender, requests) = mpsc::channel(8);
         let mut tasks = JoinSet::new();
         tasks.spawn(accept(listener, format!("Bearer {token}"), sender));
@@ -79,34 +84,49 @@ fn answer(message: &Value, turn: &mut Turn<'_>) -> Option<Value> {
     let id = message.get("id")?;
     let params = &message["params"];
     let result = match message["method"].as_str().unwrap_or("") {
-        "initialize" => json!({
-            "protocolVersion": params["protocolVersion"],
-            "capabilities": { "tools": {} },
-            "serverInfo": { "name": "benchss", "version": env!("CARGO_PKG_VERSION") },
-        }),
+        "initialize" => greeting(params),
         "tools/list" => {
-            let tools: Vec<Value> = tool_defs()
-                .iter()
-                .map(|tool| {
-                    json!({
-                        "name": tool.name,
-                        "description": tool.description,
-                        "inputSchema": tool.parameters,
-                    })
-                })
-                .collect();
-            json!({ "tools": tools })
+            json!({ "tools": tools() })
         }
         "tools/call" => {
-            let text = turn.call(params["name"].as_str().unwrap_or(""), &params["arguments"]);
-            json!({ "content": [{ "type": "text", "text": text }] })
+            said(&turn.call(params["name"].as_str().unwrap_or(""), &params["arguments"]))
         }
-        method => {
-            let error = json!({ "code": NOT_FOUND, "message": format!("unknown method {method}") });
-            return Some(json!({ "jsonrpc": "2.0", "id": id, "error": error }));
-        }
+        method => return Some(unknown(id, method)),
     };
-    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+    Some(success(id, result))
+}
+
+pub(crate) fn greeting(params: &Value) -> Value {
+    json!({
+        "protocolVersion": params["protocolVersion"],
+        "capabilities": { "tools": {} },
+        "serverInfo": { "name": "benchss", "version": env!("CARGO_PKG_VERSION") },
+    })
+}
+
+pub(crate) fn tools() -> Vec<Value> {
+    let tool = |tool: &ToolDef| {
+        json!({
+            "name": tool.name,
+            "description": tool.description,
+            "inputSchema": tool.parameters,
+        })
+    };
+    tool_defs().iter().map(tool).collect()
+}
+
+/// The result of a tool that answers with a text.
+pub(crate) fn said(text: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }] })
+}
+
+pub(crate) fn success(id: &Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+pub(crate) fn unknown(id: &Value, method: &str) -> Value {
+    let error = json!({ "code": NOT_FOUND, "message": format!("unknown method {method}") });
+    json!({ "jsonrpc": "2.0", "id": id, "error": error })
 }
 
 async fn accept(listener: TcpListener, secret: String, sender: mpsc::Sender<Request>) {
@@ -130,7 +150,11 @@ async fn serve(stream: TcpStream, secret: &str, sender: &mpsc::Sender<Request>) 
         Ok(message) => {
             let (reply, answer) = oneshot::channel();
             let _ = sender.send(Request { message, reply }).await;
-            match answer.await {
+            let answer = tokio::select! {
+                answer = answer => answer,
+                () = hung_up(&mut stream) => return Ok(()),
+            };
+            match answer {
                 Ok(Some(body)) => ("200 OK", Some(body)),
                 Ok(None) => ("202 Accepted", None),
                 Err(_) => ("503 Service Unavailable", None),
@@ -146,6 +170,22 @@ async fn serve(stream: TcpStream, secret: &str, sender: &mpsc::Sender<Request>) 
     stream.shutdown().await
 }
 
+/// Ends when the client closes the connection.
+async fn hung_up(stream: &mut BufReader<TcpStream>) {
+    while let Ok(bytes) = stream.fill_buf().await
+        && !bytes.is_empty()
+    {
+        let read = bytes.len();
+        stream.consume(read);
+    }
+}
+
+/// Whether a `Host` header names this computer, so that no web page can reach it by another name.
+fn is_local(host: &str) -> bool {
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+}
+
 async fn read_request(
     stream: &mut BufReader<TcpStream>,
     secret: &str,
@@ -153,14 +193,23 @@ async fn read_request(
     let mut head = (&mut *stream).take(MAX_HEAD).lines();
     let start = head.next_line().await?.unwrap_or_default();
     let mut authorized = false;
+    let mut from_a_page = false;
+    let mut local = false;
     let mut length = 0;
     while let Some(line) = head.next_line().await?.filter(|line| !line.is_empty()) {
         let (name, value) = line.split_once(':').unwrap_or((&line, ""));
         if name.eq_ignore_ascii_case("authorization") {
             authorized = value.trim() == secret;
+        } else if name.eq_ignore_ascii_case("origin") {
+            from_a_page = true;
+        } else if name.eq_ignore_ascii_case("host") {
+            local = is_local(value.trim());
         } else if name.eq_ignore_ascii_case("content-length") {
             length = value.trim().parse().unwrap_or(usize::MAX);
         }
+    }
+    if from_a_page || !local {
+        return Ok(Err("403 Forbidden"));
     }
     if !authorized {
         return Ok(Err("401 Unauthorized"));
