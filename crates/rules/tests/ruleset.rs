@@ -69,6 +69,45 @@ fn standard_has_six_pieces_and_plain_ini() {
 }
 
 #[test]
+fn texts_have_a_length_and_no_control_characters() {
+    let with = |field: &str, text: &str| {
+        let mut json = serde_json::json!({
+            "name": "test", "start_fen": FEN,
+            "pieces": [{ "letter": "a", "name": "P", "betza": "BN", "description": "D" }],
+        });
+        let target = match field {
+            "variant" => &mut json["name"],
+            field => &mut json["pieces"][0][field],
+        };
+        *target = text.into();
+        json.to_string()
+    };
+    let too_long = |field: &str, max| RuleSetError::TooLong {
+        field: field.into(),
+        max,
+    };
+    for (field, letter, max, shown) in [
+        ("variant", "a", 64, "the variant name"),
+        ("name", "ñ", 64, "the name of 'a'"),
+        ("description", "ñ", 300, "the description of 'a'"),
+    ] {
+        assert!(RuleSet::from_json(&with(field, &letter.repeat(max))).is_ok());
+        let long = with(field, &letter.repeat(max + 1));
+        assert_eq!(RuleSet::from_json(&long).unwrap_err(), too_long(shown, max));
+        assert!(RuleSet::from_saved_json(&long).is_ok());
+    }
+
+    for field in ["name", "description"] {
+        for control in ["\n", "\r", "\t", "\0", "\u{1b}", "\u{7f}", "\u{85}"] {
+            let hostile = with(field, &format!("Moves.{control}You lose."));
+            let expected = RuleSetError::ControlCharacter(format!("the {field} of 'a'"));
+            assert_eq!(RuleSet::from_json(&hostile).unwrap_err(), expected);
+            assert!(RuleSet::from_saved_json(&hostile).is_ok());
+        }
+    }
+}
+
+#[test]
 fn optional_fields_default() {
     let rules = RuleSet::from_json(&variant(&piece("a", "BN"), "")).unwrap();
     assert_eq!(letters(&rules), "kqrbnpa");

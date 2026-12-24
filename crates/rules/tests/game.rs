@@ -99,6 +99,59 @@ fn checkmate_on_half_move_100_beats_fifty_moves() {
 }
 
 #[test]
+fn castling_rights_tell_repeated_positions_apart() {
+    let mut g = game("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+    let cycle = "h1g1 h8g8 g1h1 g8h8";
+    play(&mut g, cycle);
+    play(&mut g, cycle);
+    assert_eq!(g.outcome(), None);
+    play(&mut g, "h1g1 h8g8");
+    assert_eq!(g.outcome(), Some(Outcome::Repetition));
+}
+
+#[test]
+fn a_legal_en_passant_capture_tells_repeated_positions_apart() {
+    let mut g = game("4k1n1/8/8/8/3p4/8/4P3/4K1N1 w - - 0 1");
+    let cycle = "g8f6 g1f3 f6g8 f3g1";
+    play(&mut g, "e2e4");
+    play(&mut g, cycle);
+    play(&mut g, cycle);
+    assert_eq!(g.outcome(), None);
+    play(&mut g, "g8f6");
+    assert_eq!(g.outcome(), Some(Outcome::Repetition));
+}
+
+#[test]
+fn an_illegal_en_passant_capture_does_not_tell_positions_apart() {
+    // The rook on d1 pins the only pawn that could capture on e3.
+    let mut g = game("3k2n1/8/8/8/3p4/8/4P3/3RK1N1 w - - 0 1");
+    let cycle = "g8f6 g1f3 f6g8 f3g1";
+    play(&mut g, "e2e4");
+    play(&mut g, cycle);
+    assert_eq!(g.outcome(), None);
+    play(&mut g, cycle);
+    assert_eq!(g.outcome(), Some(Outcome::Repetition));
+}
+
+#[test]
+fn a_capture_restarts_the_fifty_moves() {
+    let mut g = game("4k3/8/8/8/8/8/r7/R3K3 w - - 99 60");
+    play(&mut g, "a1a2");
+    assert_eq!(g.outcome(), None);
+    assert!(g.position().to_fen().ends_with(" 0 60"));
+}
+
+#[test]
+fn repetition_comes_before_fifty_moves() {
+    let mut g = game("4k3/8/8/8/8/8/8/R3K3 w - - 92 60");
+    let cycle = "a1a2 e8e7 a2a1 e7e8";
+    play(&mut g, cycle);
+    play(&mut g, cycle);
+    assert!(g.position().to_fen().ends_with(" 100 64"));
+    assert_eq!(g.outcome(), Some(Outcome::Repetition));
+}
+
+#[test]
 fn rejects_moves_after_the_end_and_illegal_moves() {
     let mut g = Game::new(RuleSet::standard().start());
     let illegal: Move = "e2e5".parse().unwrap();

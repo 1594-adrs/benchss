@@ -19,6 +19,8 @@ const STANDARD_PIECES: [(char, &str, &str); 6] = [
 ];
 const DEFAULT_PROMOTION: [char; 4] = ['q', 'r', 'b', 'n'];
 const MAX_NEW_PIECES: usize = 20;
+const MAX_NAME: usize = 64;
+const MAX_DESCRIPTION: usize = 300;
 
 /// A piece type of a variant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +56,17 @@ pub enum RuleSetError {
     /// A custom piece letter that belongs to a standard piece.
     #[error("piece letter '{0}' is reserved for a standard piece")]
     StandardLetter(char),
+    /// A text with more characters than allowed.
+    #[error("{field} has more than {max} characters")]
+    TooLong {
+        /// Which text.
+        field: String,
+        /// The most characters it may have.
+        max: usize,
+    },
+    /// A name or description with a line break or another control character.
+    #[error("{0} has a line break or another control character")]
+    ControlCharacter(String),
     /// Two custom pieces with the same letter.
     #[error("piece letter '{0}' is used twice")]
     DuplicateLetter(char),
@@ -97,6 +110,17 @@ struct PieceJson {
     description: Option<String>,
 }
 
+fn check_text(field: &str, text: &str, max: usize) -> Result<(), RuleSetError> {
+    if text.chars().any(char::is_control) {
+        return Err(RuleSetError::ControlCharacter(field.to_owned()));
+    }
+    if text.chars().count() > max {
+        let field = field.to_owned();
+        return Err(RuleSetError::TooLong { field, max });
+    }
+    Ok(())
+}
+
 /// A chess variant: the six standard pieces plus custom pieces, its start position and promotion choices.
 #[derive(Debug)]
 pub struct RuleSet {
@@ -118,6 +142,24 @@ impl RuleSet {
 
     /// Loads and validates a variant from its JSON definition.
     pub fn from_json(json: &str) -> Result<Arc<RuleSet>, RuleSetError> {
+        let rules = RuleSet::from_saved_json(json)?;
+        check_text("the variant name", &rules.name, MAX_NAME)?;
+        for piece in &rules.pieces {
+            let letter = piece.letter.to_char();
+            check_text(&format!("the name of '{letter}'"), &piece.name, MAX_NAME)?;
+            let description = piece.description.as_deref().unwrap_or_default();
+            check_text(
+                &format!("the description of '{letter}'"),
+                description,
+                MAX_DESCRIPTION,
+            )?;
+        }
+        Ok(rules)
+    }
+
+    /// Loads the variant of a saved match, which may be older than the limits on texts that
+    /// [`RuleSet::from_json`] applies.
+    pub fn from_saved_json(json: &str) -> Result<Arc<RuleSet>, RuleSetError> {
         let variant: VariantJson =
             serde_json::from_str(json).map_err(|e| RuleSetError::Json(e.to_string()))?;
         let name_ok = !variant.name.is_empty()
