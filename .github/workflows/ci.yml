@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+        shell: bash
+      - run: cargo fmt --all --check
+      - run: npm ci
+        working-directory: app
+      # The Rust side of the app embeds the web files, so clippy and the tests need them.
+      - run: npm run build
+        working-directory: app
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The tests against Fairy-Stockfish are skipped: its binary is not downloaded here.
+      - run: cargo test --workspace --release
+      - run: npm run tauri build -- --no-bundle
+        working-directory: app
+
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chrome
+      - run: npm test
