@@ -27,11 +27,11 @@ const AGENTS: Record<string, { how: string; text(connection: Connection): string
     text: ({ url, token }) => `claude mcp add --transport http benchss ${url} --header "${key(token)}"`,
   },
   antigravity: {
-    how: "Run this once, then open Antigravity in an empty folder. Not tested in a full match yet.",
+    how: "Run this once, then open Antigravity in an empty folder.",
     text: ({ url, token }) => `agy mcp add --type http --header "${key(token)}" benchss ${url}`,
   },
   codex: {
-    how: "Add this to .codex/config.toml in your user folder, then open Codex in an empty folder. Not tested in a full match yet.",
+    how: "Add this to .codex/config.toml in your user folder, then open Codex in an empty folder.",
     text: ({ url, token }) =>
       `[mcp_servers.benchss]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${token}" }`,
   },
