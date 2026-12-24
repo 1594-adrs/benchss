@@ -24,6 +24,7 @@ fn main() {
         .manage(Pause::default())
         .invoke_handler(tauri::generate_handler![
             session::check_variant,
+            session::notation,
             session::start_match,
             session::resume_match,
             session::play_move,

@@ -335,3 +335,15 @@ async fn a_move_that_cannot_be_saved_is_told_once_and_then_saved() {
     assert!(path.exists());
     std::fs::remove_dir_all(blocked).unwrap();
 }
+
+#[test]
+fn moves_are_written_for_people() {
+    let rules = rules(None).unwrap();
+    let moves = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    let start = rules.start().to_fen();
+    let written = notation(&rules.to_json(), &start, moves("f2f3 e7e5 g2g4 d8h4")).unwrap();
+    let san: Vec<&str> = written.iter().map(|mv| mv.san.as_str()).collect();
+    assert_eq!(san, ["f3", "e5", "g4", "Qh4#"]);
+    assert!(written[3].check && !written[2].check);
+    assert!(notation(&rules.to_json(), &start, moves("e2e5")).is_err());
+}

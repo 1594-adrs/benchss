@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use benchss_arena::{Event, Match, MatchRecord, Retrier, Seat};
-use benchss_rules::{Color, RuleSet};
+use benchss_rules::{Color, Position, RuleSet};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -83,7 +83,16 @@ pub struct Variant {
 struct ExtraPiece {
     letter: char,
     name: String,
+    betza: String,
     about: String,
+}
+
+/// A move for people to read.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Notation {
+    san: String,
+    /// Whether it gives check.
+    check: bool,
 }
 
 #[tauri::command]
@@ -99,6 +108,7 @@ pub(crate) fn describe(rules: &Arc<RuleSet>) -> Variant {
         .map(|piece| ExtraPiece {
             letter: piece.letter.to_char(),
             name: piece.name.clone(),
+            betza: piece.betza.clone(),
             about: match &piece.description {
                 Some(description) => description.clone(),
                 None => format!("Betza {}", piece.betza),
@@ -110,6 +120,28 @@ pub(crate) fn describe(rules: &Arc<RuleSet>) -> Variant {
         fen: rules.start().to_fen(),
         pieces,
     }
+}
+
+/// Writes the moves played from `fen` in algebraic notation.
+#[tauri::command]
+pub fn notation(
+    variant_json: &str,
+    fen: &str,
+    moves: Vec<String>,
+) -> Result<Vec<Notation>, String> {
+    let rules = RuleSet::from_saved_json(variant_json).map_err(|error| error.to_string())?;
+    let mut position = Position::from_fen(&rules, fen).map_err(|error| error.to_string())?;
+    let mut written = Vec::with_capacity(moves.len());
+    for mv in moves {
+        let mv = mv.parse().map_err(|error| format!("{mv}: {error}"))?;
+        let san = position.san(mv).map_err(|error| error.to_string())?;
+        position = position.play(mv).map_err(|error| error.to_string())?;
+        written.push(Notation {
+            san,
+            check: position.is_check(),
+        });
+    }
+    Ok(written)
 }
 
 #[tauri::command]

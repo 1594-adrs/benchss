@@ -4,9 +4,10 @@ import {
 } from "./api";
 import * as board from "./board";
 import { byId, make } from "./dom";
+import * as game from "./game";
 import { showRecord } from "./library";
 import * as nav from "./nav";
-import { orient, showNames, startClock, stopClock } from "./players";
+import { duration, orient, showNames } from "./players";
 import { describeResult, points } from "./result";
 import { type SeatForm, seatForm } from "./seat";
 import { showPieces, variantPicker } from "./variant";
@@ -54,14 +55,12 @@ const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 12;
 const MAX_CROSS_RESULTS = 2;
 const home = byId("tournament-home");
-const view = byId("tournament-view");
 const form = byId<HTMLFormElement>("tournament-setup");
 const entrantList = byId("entrants");
 const addButton = byId<HTMLButtonElement>("add-entrant");
 const perPair = byId<HTMLInputElement>("games-per-pair");
 const setupError = byId("tournament-setup-error");
 const pastError = byId("past-error");
-const error = byId("tournament-error");
 const retryButton = byId("retry-tournament");
 const forfeitButton = byId("forfeit-match");
 const continueButton = byId("continue-tournament");
@@ -72,6 +71,7 @@ let added = 0;
 let report: Report | null = null;
 let running = false;
 let current = 0;
+let viewing = false;
 
 function button(text: string, onClick: () => void, label = text): HTMLButtonElement {
   const made = make("button", "", text);
@@ -129,11 +129,6 @@ const matches = (count: number) => (count === 1 ? "1 match" : `${count} matches`
 function total(value: number): string {
   const whole = Math.floor(value);
   return value === whole ? String(whole) : `${whole || ""}½`;
-}
-
-function duration(ms: number | null): string {
-  if (ms === null) return "–";
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
 const playerName = (index: number) => report?.players[index]?.name ?? "";
@@ -199,7 +194,7 @@ function standing(row: Row): HTMLElement {
   name.scope = "row";
   const { rank, played, wins, draws, losses, illegal_moves, forfeits } = row;
   line.append(make("td", "", String(rank)), name, make("td", "points", total(row.points)), ...crossing(row.player));
-  for (const value of [played, wins, draws, losses, illegal_moves, forfeits, duration(row.average_ms)]) {
+  for (const value of [played, wins, draws, losses, illegal_moves, forfeits, row.average_ms === null ? "–" : duration(row.average_ms)]) {
     line.append(make("td", "", String(value)));
   }
   return line;
@@ -229,29 +224,27 @@ function render() {
   if (!report) return;
   const { games, players, table, damaged } = report;
   const played = games.filter((game) => game.result).length;
-  const game = running && games[current - 1];
-  if (view.hidden) {
-    home.hidden = true;
-    view.hidden = false;
-    view.scrollIntoView();
+  const now = running && games[current - 1];
+  if (!viewing) {
+    viewing = true;
+    game.show();
+    game.showTabs(["standings", "schedule"]);
   }
-  byId("tournament-status").textContent =
-    game ? `Match ${current} of ${games.length}`
-    : played === games.length ? "Tournament finished"
-    : `${played} of ${matches(games.length)} played`;
-  byId("tournament-now").textContent =
-    game ? `${playerName(game.white)} against ${playerName(game.black)}` : `Rules: ${report.variant.name}`;
-  byId("tournament-damaged").textContent = damaged.length
-    ? `Damaged files: ${damaged.map((n) => `match ${n}`).join(", ")}. Continuing plays them again.`
+  const broken = damaged.length
+    ? ` Damaged files: ${damaged.map((n) => `match ${n}`).join(", ")}. Continuing plays them again.`
     : "";
+  game.say(
+    now ? `Match ${current} of ${games.length}`
+      : played === games.length ? "Tournament finished"
+      : `${played} of ${matches(games.length)} played`,
+    (now ? `${playerName(now.white)} against ${playerName(now.black)}.` : `Rules: ${report.variant.name}.`) + broken,
+  );
   byId("stop-tournament").hidden = !running;
   continueButton.hidden = running || played === games.length;
   byId("close-tournament").hidden = running;
   document.querySelectorAll(".standings thead .cross").forEach((head) => head.remove());
   byId("points-head").after(...crossHeads());
   byId("standings").replaceChildren(...table.map(standing));
-  byId("tournament-progress").parentElement?.toggleAttribute("hidden", played === games.length);
-  byId("tournament-progress").style.width = `${(played / games.length) * 100}%`;
   const perRound = (players.length * (players.length - 1)) / 2;
   const rounds: HTMLElement[] = [];
   for (let start = 0; start < games.length; start += perRound) {
@@ -265,23 +258,16 @@ function render() {
 function resume() {
   retryButton.hidden = true;
   forfeitButton.hidden = true;
-  error.textContent = "";
+  game.fail("");
 }
 
 /** Shows a failure; `loser` is the player that can forfeit the match because of it. */
 function pause(message: string, retry: string, loser: Color | null) {
-  stopClock();
-  error.textContent = message;
+  game.fail(message);
   retryButton.textContent = retry;
   retryButton.hidden = false;
   forfeitButton.hidden = !loser;
   if (loser) forfeitButton.title = `${seated(loser)?.name} loses this match and the tournament goes on`;
-}
-
-function showStart() {
-  if (!report) return;
-  showPieces(report.variant.pieces);
-  board.show(report.variant.fen);
 }
 
 function seated(color: Color): Entrant | undefined {
@@ -291,16 +277,12 @@ function seated(color: Color): Entrant | undefined {
 
 function onEvent(event: MatchEvent) {
   if ("TurnStarted" in event) {
-    const { color } = event.TurnStarted;
     resume();
-    startClock(color, seated(color)?.seat.limits.turn_seconds ?? null);
-  } else if ("Moved" in event) {
-    board.show(event.Moved.fen, event.Moved.mv);
-  } else if ("Paused" in event) {
+  }
+  game.record(event);
+  if ("Paused" in event) {
     const { color, error } = event.Paused;
     pause(`${seated(color)?.name} failed: ${error}`, "Retry turn", color);
-  } else if ("Ended" in event) {
-    stopClock();
   }
 }
 
@@ -312,11 +294,7 @@ function onUpdate(update: Update) {
       render();
       break;
     case "playing":
-      current = update.n;
-      resume();
-      showStart();
-      showNames(seated("White")?.name, seated("Black")?.name);
-      render();
+      showMatch(update.n);
       break;
     case "event":
       onEvent(update.event);
@@ -328,10 +306,27 @@ function onUpdate(update: Update) {
       running = false;
       current = 0;
       resume();
-      stopClock();
       nav.lock(false);
-      render();
+      showReport();
   }
+}
+
+function showMatch(n: number) {
+  // The reader stays in the tab where they are when the next match starts.
+  const tab = current ? game.openedTab() : "match";
+  current = n;
+  const [white, black] = [seated("White"), seated("Black")];
+  if (!white || !black) return;
+  viewing = true;
+  resume();
+  game.show({
+    live: true,
+    seats: { White: white.seat, Black: black.seat },
+    names: { White: white.name, Black: black.name },
+  });
+  game.showTabs(["match", "standings", "schedule"]);
+  game.openTab(tab);
+  render();
 }
 
 /** Starts or continues a tournament; from its first update, everything on screen follows the channel. */
@@ -364,17 +359,17 @@ async function open(id: string) {
 }
 
 async function openMatch(n: number) {
-  error.textContent = "";
+  game.fail("");
   try {
     const { events } = await invoke<{ events: MatchEvent[] }>("tournament_match", { id: report?.id, n });
-    if (running || !view.offsetParent) return;
-    const game = report?.games[n - 1];
-    const names = game && { white: playerName(game.white), black: playerName(game.black) };
+    if (running || !viewing) return;
+    const played = report?.games[n - 1];
+    const names = played && { white: playerName(played.white), black: playerName(played.black) };
     const named = events.map((event) =>
       "Started" in event ? { Started: { ...event.Started, ...names } } : event);
     showRecord(named, () => nav.open("tournament"));
   } catch (reason) {
-    error.textContent = `Match ${n} cannot be opened: ${reason}`;
+    game.fail(`Match ${n} cannot be opened: ${reason}`);
   }
 }
 
@@ -413,16 +408,19 @@ async function list() {
 }
 
 function showReport() {
+  if (!report) return;
+  viewing = false;
   resume();
-  showNames();
-  showStart();
   render();
+  showNames();
+  showPieces(report.variant.pieces);
+  board.show(report.variant.fen);
 }
 
 function showHome() {
   report = null;
-  view.hidden = true;
-  home.hidden = false;
+  viewing = false;
+  game.close();
   pastError.textContent = "";
   showNames();
   void picker.refresh();
@@ -475,7 +473,7 @@ export function initTournament() {
   }
   byId("stop-tournament").addEventListener("click", () => void stopMatch());
   continueButton.addEventListener("click", () => {
-    void run("continue_tournament", { id: report?.id }, error);
+    void run("continue_tournament", { id: report?.id }, byId("game-error"));
   });
   byId("close-tournament").addEventListener("click", showHome);
   nav.register("tournament", () => (report ? showReport() : showHome()));

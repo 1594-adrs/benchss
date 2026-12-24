@@ -9,6 +9,11 @@ export function points(result: MatchResult | null): string[] {
   return winner === "White" ? ["1", "0"] : ["0", "1"];
 }
 
+export function moves(plies: number): string {
+  const whole = Math.ceil(plies / 2);
+  return `${whole} ${whole === 1 ? "move" : "moves"}`;
+}
+
 export function describeResult(result: MatchResult): string {
   if (result === "Stopped") return "Match stopped.";
   if ("Rules" in result) {

@@ -1,0 +1,84 @@
+#game { display: flex; flex-direction: column; overflow: hidden; }
+.state { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; padding: 0.85rem 1.1rem; border-bottom: 1px solid var(--rule); }
+.outline { flex: 1 1 14rem; min-width: 0; }
+.outline h1 { font-size: 1.4rem; line-height: 1.2; outline: none; }
+.outline p { font-size: 0.9rem; overflow-wrap: anywhere; }
+#detail { color: var(--faded); }
+.paused .state { background: var(--amber); }
+.spent { height: 3px; background: var(--wash); }
+.spent i { display: block; height: 100%; background: var(--wood); transform-origin: left; }
+
+#game-tabs { display: flex; gap: 0.1rem; padding: 0.4rem 0.75rem 0; border-bottom: 1px solid var(--rule); }
+#game-tabs button { padding: 0.45rem 0.75rem 0.55rem; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-weight: 400; color: var(--faded); background: none; }
+#game-tabs button:hover { color: var(--ink); }
+#game-tabs [aria-selected="true"] { font-weight: 600; color: var(--ink); border-color: var(--wood); }
+#game-tabs button:focus-visible { outline-offset: -2px; }
+#match-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+#standings-panel, #schedule-panel { flex: 1; min-height: 0; overflow: auto; }
+#game-pieces { flex: none; max-height: 40%; padding: 0.6rem 1.1rem; overflow: auto; border-bottom: 1px solid var(--rule); }
+#game-pieces .new-ones { margin-top: 0.5rem; }
+
+/* What the player said and did */
+#thinking { position: relative; flex: 1; min-height: 0; padding: 1rem 1.2rem; overflow: auto; }
+#thinking:focus-visible { outline-offset: -2px; }
+#thinking h2 { display: flex; align-items: center; gap: 0.5rem; font-size: 1.65rem; }
+#thinking h2 .piece { font-size: 2.2rem; }
+#thinking h3 { margin: 1.1rem 0 0.5rem; font-family: var(--ui); font-size: 0.875rem; color: var(--faded); }
+.time { margin-left: auto; font-family: var(--ui); font-size: 0.85rem; font-weight: 400; color: var(--faded); }
+.by { margin: 0.1rem 0 0.75rem; font-size: 0.9rem; color: var(--faded); overflow-wrap: anywhere; }
+.said { max-width: 62ch; margin: 0 0 0.75rem; font-family: var(--reading); font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.said.lead, [data-turn="open"] .said, .by + .said { font-size: 1.1rem; }
+.call, .paused:is(p), .resumed { margin: 0; padding: 0.2rem 0 0.2rem 0.85rem; font-size: 0.9rem; color: var(--faded); border-left: 2px solid var(--rule); overflow-wrap: anywhere; }
+.call summary:hover { color: var(--ink); }
+.call + .said { margin-top: 0.75rem; }
+.said + .call { margin-top: -0.1rem; }
+.call.failed, .paused:is(p) { color: var(--danger); border-color: var(--danger); }
+.call pre { margin: 0.4rem 0; padding: 0.6rem 0.8rem; font-family: Consolas, monospace; font-size: 0.8rem; line-height: 1.35; white-space: pre-wrap; color: var(--ink); background: #fff; border: 1px solid var(--rule); border-radius: 6px; }
+
+/* Moves */
+#moves { position: relative; display: grid; flex: none; align-content: start; gap: 1px 0.75rem; height: 10.5rem; padding: 0.5rem 0.75rem; overflow: auto; border-top: 1px solid var(--rule); }
+#moves li { display: grid; grid-template-columns: 2.1rem minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 2px; }
+#moves .number { padding-right: 0.35rem; font-size: 0.85rem; text-align: right; color: var(--faded); }
+#moves button { display: flex; align-items: baseline; justify-content: space-between; gap: 0.4rem; padding: 0.2rem 0.5rem; border: 0; border-radius: 5px; text-align: left; background: none; }
+#moves button:hover { background: var(--wash); }
+#moves button:focus-visible { outline-offset: -2px; }
+#moves small { font-size: 0.8rem; font-weight: 400; color: var(--faded); }
+#moves [aria-current] { background: var(--left); }
+#moves [aria-current] small { color: inherit; }
+
+#controls { display: flex; align-items: center; gap: 0.25rem; padding: 0.5rem 0.6rem; border-top: 1px solid var(--rule); }
+#controls button { display: grid; place-items: center; width: 2.5rem; height: 2.25rem; padding: 0; border-color: transparent; background: none; }
+#controls button:hover:enabled { background: var(--wash); }
+#controls svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentcolor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#controls #play { color: #fff; background: var(--ink); }
+#controls #play:hover { background: #33413c; }
+#controls button:not(.on) path.on, #controls button.on path.off { display: none; }
+#controls select { width: auto; min-height: 2.25rem; margin-left: 0.25rem; border-color: transparent; color: var(--faded); background: none; }
+#controls [data-flip] { margin-left: auto; }
+
+@container (min-width: 30rem) {
+  #moves { grid-template-columns: 1fr 1fr; }
+}
+
+@media (min-width: 900px) {
+  /* Without a model there is little to read, so the moves take the room. */
+  .quiet #thinking { flex: none; min-height: 7rem; }
+  .quiet #moves { flex: 1; height: auto; min-height: 10.5rem; }
+}
+
+@media (max-width: 899px) {
+  .kind { display: none; }
+  #game { overflow: visible; }
+  #game:not(.quiet) #thinking { min-height: 9rem; }
+  #controls { position: sticky; z-index: 1; bottom: 0; background: var(--slip); border-radius: 0 0 8px 8px; }
+}
+@media (max-width: 480px) {
+  #top { gap: 0.1rem; }
+  nav { gap: 0; }
+  nav button { padding: 0.35rem 0.5rem; font-size: 0.875rem; }
+  #controls { gap: 0; }
+  #controls button { width: 2.1rem; }
+  #controls select { padding-inline: 0.3rem; }
+  .captured { font-size: 1.1rem; }
+  .clock { font-size: 1rem; }
+}

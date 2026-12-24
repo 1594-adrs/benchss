@@ -21,18 +21,21 @@ export interface SavedVariant {
 export const listVariants = () => invoke<SavedVariant[]>("list_variants");
 export const readVariant = (name: string) => invoke<string>("read_variant", { name });
 
-/** Shows the new pieces of a variant under the board and teaches the board their names. */
+/** Teaches the board the new pieces of a variant and explains them, under the board or beside a match. */
 export function showPieces(pieces: Variant["pieces"]) {
-  board.setPieceNames(Object.fromEntries(pieces.map(({ letter, name }) => [letter, name])));
-  byId("pieces").replaceChildren(
-    ...pieces.map(({ letter, name, about }) => {
-      const entry = make("div");
-      const term = make("dt");
-      term.append(board.piece(letter.toUpperCase()), name);
-      entry.append(term, make("dd", "", about));
-      return entry;
-    }),
-  );
+  board.setPieces(pieces);
+  for (const place of document.querySelectorAll(".new-ones")) {
+    place.replaceChildren(
+      ...pieces.map(({ letter, name, about }) => {
+        const entry = make("div");
+        const term = make("dt");
+        term.append(board.piece(letter.toUpperCase()), `${name} (${letter.toUpperCase()})`);
+        entry.append(term, make("dd", "", about));
+        return entry;
+      }),
+    );
+  }
+  byId("game-pieces").hidden = !pieces.length;
 }
 
 export function variantPicker(showError: (text: string) => void): VariantPicker {

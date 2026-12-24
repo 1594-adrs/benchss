@@ -138,7 +138,7 @@ function brushChoice(choice: Placed | null, content: HTMLElement, label: string)
 function offerPieces() {
   const all = [...STANDARD, ...pieces];
   showPieces([]);
-  board.setPieceNames(Object.fromEntries(pieces.map(({ letter, name }) => [letter, name])));
+  board.setPieces(pieces);
   const sides = [true, false].map((white) => {
     const row = make("div");
     row.append(...all.map((piece) => {
@@ -241,12 +241,14 @@ function card(piece: Piece): HTMLElement {
   });
   field("betza").addEventListener("input", () => {
     setBetza(field("betza").value);
+    offerPieces();
     changed();
   });
   examples.addEventListener("change", () => {
     if (!examples.value) return;
     field("betza").value = examples.value;
     setBetza(examples.value);
+    offerPieces();
     changed();
   });
   field("description").addEventListener("input", () => {

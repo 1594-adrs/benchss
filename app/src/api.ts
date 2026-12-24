@@ -8,7 +8,7 @@ export type MatchResult =
   | "Stopped";
 
 export type MatchEvent =
-  | { Started: { start_fen: string; white: string; black: string } }
+  | { Started: { variant_json: string; start_fen: string; white: string; black: string } }
   | { TurnStarted: { color: Color; ply: number } }
   | { ToolCalled: { color: Color; name: string; args: string; result: string } }
   | { Said: { color: Color; text: string } }
@@ -38,10 +38,19 @@ export interface MatchConfig {
 export interface Variant {
   name: string;
   fen: string;
-  pieces: { letter: string; name: string; about: string }[];
+  pieces: { letter: string; name: string; betza: string; about: string }[];
+}
+
+/** A move for people to read, such as `Nf3`. */
+export interface Notation {
+  san: string;
+  check: boolean;
 }
 
 export const checkVariant = (json: string | null) => invoke<Variant>("check_variant", { json });
+
+export const writeMoves = (variantJson: string, fen: string, moves: string[]) =>
+  invoke<Notation[]>("notation", { variantJson, fen, moves });
 
 export function startMatch(config: MatchConfig, onMessage: (message: Message) => void) {
   return invoke<void>("start_match", { config, messages: new Channel(onMessage) });

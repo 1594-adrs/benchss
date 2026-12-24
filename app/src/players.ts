@@ -2,40 +2,96 @@ import type { Color } from "./api";
 import * as board from "./board";
 import { byId, make } from "./dom";
 
-let names: Record<Color, string> = { White: "White", Black: "Black" };
+interface Side {
+  name: string;
+  kind?: string;
+  /** The pieces it has taken. */
+  taken?: string[];
+  /** What it spent on its last turn. */
+  ms?: number | null;
+}
+
+const VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const ORDER = "pnbrq";
+
+let sides: Record<Color, Side> = { White: { name: "White" }, Black: { name: "Black" } };
+let position = "";
+/** The board shows the last position, so the clock of the turn in progress belongs to it. */
+let current = true;
 let running: Color | null = null;
 let limit: number | null = null;
 let start = 0;
 
 export const other = (color: Color): Color => (color === "White" ? "Black" : "White");
 
-/** Seconds since the clock started. */
-export const elapsed = () => (performance.now() - start) / 1000;
-
 function clock(seconds: number): string {
   const whole = Math.floor(seconds);
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+export const duration = (ms: number) =>
+  ms < 100 ? `${ms} ms` : ms < 9950 ? `${(ms / 1000).toFixed(1)} s` : ms < 60000 ? `${Math.round(ms / 1000)} s` : clock(ms / 1000);
+
+/** How many pawns ahead White is; 0 if the board has pieces of unknown value. */
+function lead(fen: string): number {
+  let sum = 0;
+  for (const symbol of board.readFen(fen).values()) {
+    const value = VALUES[symbol.toLowerCase()];
+    if (value === undefined) return 0;
+    sum += symbol === symbol.toLowerCase() ? -value : value;
+  }
+  return sum;
+}
+
+function takenPieces(color: Color): HTMLElement {
+  const holder = make("span", "captured");
+  const pieces = [...(sides[color].taken ?? [])]
+    .sort((a, b) => ORDER.indexOf(a.toLowerCase()) - ORDER.indexOf(b.toLowerCase()));
+  if (pieces.length) {
+    holder.setAttribute("role", "img");
+    holder.setAttribute("aria-label", `Took ${pieces.map(board.pieceName).join(", ")}`);
+  }
+  pieces.forEach((symbol, index) => {
+    const drawn = board.piece(symbol);
+    drawn.classList.toggle("next", pieces[index - 1] !== symbol);
+    holder.append(drawn);
+  });
+  const ahead = lead(position) * (color === "White" ? 1 : -1);
+  if (ahead > 0) holder.append(make("b", "", `+${ahead}`));
+  return holder;
+}
+
 function render() {
   for (const [id, color] of [["far", other(board.orientation())], ["near", board.orientation()]] as const) {
-    const strip = byId(id);
-    const thinking = running === color;
-    strip.className = `player ${color.toLowerCase()}${thinking ? " running" : ""}`;
+    const { name, kind, ms } = sides[color];
+    const thinks = current && running === color;
     const time = make("span", "clock");
-    if (thinking) {
-      time.textContent = clock(elapsed());
+    if (thinks) {
+      const elapsed = (performance.now() - start) / 1000;
+      time.textContent = clock(elapsed);
       if (limit) time.append(make("small", "", ` of ${clock(limit)}`));
-      time.classList.toggle("late", !!limit && elapsed() > limit * 0.8);
+      time.classList.add("on");
+      time.classList.toggle("late", !!limit && elapsed > limit * 0.8);
+    } else if (ms !== undefined && ms !== null) {
+      time.textContent = duration(ms);
     }
-    const side = make("span", "side-piece");
-    side.append(board.piece(color === "White" ? "K" : "k"));
-    strip.replaceChildren(side, make("span", "name", names[color]), time);
+    byId(id).replaceChildren(
+      make("span", "name", name), make("span", "kind", kind === name ? "" : kind), takenPieces(color), time,
+    );
   }
 }
 
+/** Shows only names, for boards without a match. */
 export function showNames(white = "White", black = "Black") {
-  names = { White: white, Black: black };
+  position = "";
+  sides = { White: { name: white }, Black: { name: black } };
+  render();
+}
+
+export function showGame(both: Record<Color, Side>, fen: string, isLast: boolean) {
+  sides = both;
+  position = fen;
+  current = isLast;
   render();
 }
 
@@ -58,4 +114,6 @@ export function orient(color: Color) {
 }
 
 setInterval(() => running && render(), 500);
-byId("flip").addEventListener("click", () => orient(other(board.orientation())));
+for (const button of document.querySelectorAll("[data-flip]")) {
+  button.addEventListener("click", () => orient(other(board.orientation())));
+}

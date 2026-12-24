@@ -1,4 +1,4 @@
-#saved-list h1 { padding: 1.1rem 1.25rem 0.9rem; border-bottom: 1.5px solid var(--ink); }
+#library h1 { padding: 1.1rem 1.25rem 0.9rem; border-bottom: 1px solid var(--rule); }
 #library-note { padding: 0.9rem 1.25rem; overflow-wrap: anywhere; }
 #saved-matches li { border-bottom: 1px solid var(--rule); }
 #saved-matches button, .unreadable { width: 100%; padding: 0.75rem 1.25rem; }
@@ -23,19 +23,6 @@
 #saved-matches button .when { text-align: right; }
 .unreadable { color: var(--danger); overflow-wrap: anywhere; }
 
-#review { display: flex; flex-direction: column; }
-#review h1 { outline: none; }
-.steps { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1.5px solid var(--ink); }
-.steps button { padding: 0.5rem 0.2rem; border: 0; border-radius: 0; }
-.steps button + button { border-left: 1px solid var(--rule); }
-.steps button:focus-visible { outline-offset: -3px; }
-#review-sheet .move button { padding: 0; border: 0; }
-#review-sheet .move button:hover { color: inherit; background: none; }
-#review-sheet .move button::after { content: ""; position: absolute; inset: -0.35rem -0.6rem -0.05rem; }
-#review-sheet .move button:focus-visible { outline: none; }
-#review-sheet .move button:focus-visible::after { outline: 3px solid var(--wood); outline-offset: -2px; }
-#review-sheet [aria-current] .cell { background: #f0dfb4; }
-
 @container (min-width: 38rem) {
   #saved-matches button { grid-template-columns: minmax(0, 1fr) 3.4rem minmax(0, 1fr) 11rem; }
   #saved-matches button .when { grid-area: 1 / 4; }
@@ -43,8 +30,3 @@
   .about { grid-area: 2 / 4; text-align: right; }
 }
 
-@media (min-width: 900px) {
-  #library:has(#review:not([hidden])) { overflow: hidden; }
-  #review { height: 100%; }
-  main:has(#saved-list:not([hidden])):has(#library:not([hidden])) { --board: min(100vh - 13.2rem, 38vw, 32rem); }
-}

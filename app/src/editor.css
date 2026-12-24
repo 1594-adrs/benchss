@@ -1,7 +1,7 @@
 #editor { padding: 1.1rem 1.25rem 0; }
 #editor, #draft { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.9rem; align-content: start; }
 #add-piece, .remove { justify-self: start; }
-#draft { padding-top: 1rem; border-top: 1.5px solid var(--ink); }
+#draft { padding-top: 1rem; border-top: 1px solid var(--rule); }
 #draft h2 { margin-top: 0.8rem; }
 #draft input[name="name"] { font-family: var(--display); font-size: 1.3rem; font-weight: 600; }
 #name-hint { margin-top: -0.6rem; }
@@ -26,7 +26,7 @@
 .new-piece { display: grid; grid-template-columns: minmax(0, 1fr) 8.5rem; align-items: end; gap: 0.75rem 1.25rem; padding-top: 0.9rem; border-top: 1px solid var(--rule); }
 .identity { display: grid; gap: 0.75rem; align-self: start; }
 .new-piece figcaption { margin-top: 0.3rem; font-size: 0.875rem; color: var(--faded); }
-.reach { display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); aspect-ratio: 1; outline: 1.5px solid var(--ink); outline-offset: -1.5px; }
+.reach { display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); aspect-ratio: 1; outline: 1px solid var(--rule); outline-offset: -1.5px; }
 .reach span { display: grid; place-items: center; }
 .reach .from { background: var(--ink); }
 .reach .reached::after { content: ""; width: 62%; height: 62%; border-radius: 50%; background: var(--wood); box-shadow: 0 0 0 1px var(--slip); }
@@ -39,7 +39,8 @@
 #draft-saved { font-size: 0.92rem; color: var(--faded); overflow-wrap: anywhere; }
 #confirm { overflow-wrap: anywhere; }
 
-#tray { padding: 0.4rem 0 0 1.35rem; }
+#tray { padding-top: 0.6rem; }
+#tray [data-flip] { margin-top: 0.6rem; }
 #tray legend { padding-top: 0.4rem; margin-bottom: 0.4rem; font-family: inherit; font-size: 0.95rem; font-weight: 400; color: var(--faded); }
 .brushes, .brushes > div { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .brushes { gap: 0.3rem 1rem; }
@@ -58,5 +59,5 @@
 }
 
 @media (min-width: 900px) {
-  main:has(> #editor:not([hidden])) { --board: min(100vh - 20.5rem, 44vw); }
+  main:has(> #editor:not([hidden])) { --board: min(100vh - 23rem, 44vw); }
 }

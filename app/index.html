@@ -22,16 +22,15 @@
         <div class="player" id="far"></div>
         <div id="board" role="group" aria-label="Chessboard"></div>
         <div class="player" id="near"></div>
-        <button type="button" id="flip">Flip board</button>
         <fieldset id="tray" data-view="editor" hidden>
           <legend>Choose a piece, then the squares to put it on</legend>
           <div class="brushes"></div>
+          <button type="button" data-flip>Flip board</button>
         </fieldset>
-        <dl id="pieces"></dl>
+        <dl id="pieces" class="new-ones"></dl>
       </section>
 
-      <div data-view="play">
-      <form id="setup" class="side">
+      <form id="setup" class="side" data-view="play">
         <div class="heading">
           <h1>New match</h1>
           <div class="rules"></div>
@@ -43,53 +42,10 @@
         </footer>
       </form>
 
-      <section id="match" class="side" hidden aria-label="Match">
-        <header class="state">
-          <p id="score" class="score" aria-hidden="true"></p>
-          <div class="outline">
-            <div role="status">
-              <p id="status" class="status"></p>
-              <p id="why"></p>
-            </div>
-            <p id="saved"></p>
-          </div>
-          <div class="actions">
-            <button type="button" id="retry" class="primary" hidden>Retry turn</button>
-            <button type="button" id="resign">Resign</button>
-            <button type="button" id="stop">Stop match</button>
-            <button type="button" id="again" class="primary">New match</button>
-          </div>
-        </header>
-        <ol id="sheet" class="sheet" aria-label="Score sheet"></ol>
-      </section>
-      </div>
-
       <section id="library" class="side" data-view="library" hidden aria-label="Saved matches">
-        <div id="saved-list">
-          <h1>Saved matches</h1>
-          <p id="library-note" role="status"></p>
-          <ol id="saved-matches"></ol>
-        </div>
-        <div id="review" hidden>
-          <header class="state">
-            <p id="review-score" class="score" aria-hidden="true"></p>
-            <div class="outline">
-              <h1 id="review-title" tabindex="-1"></h1>
-              <p id="review-result"></p>
-            </div>
-            <div class="actions">
-              <button type="button" id="resume" class="primary">Resume match</button>
-              <button type="button" id="leave">Back</button>
-            </div>
-          </header>
-          <div class="steps" role="group" aria-label="Go through the match">
-            <button type="button" id="first">First</button>
-            <button type="button" id="previous">Previous</button>
-            <button type="button" id="next">Next</button>
-            <button type="button" id="last">Last</button>
-          </div>
-          <ol id="review-sheet" class="sheet" aria-label="Score sheet"></ol>
-        </div>
+        <h1>Saved matches</h1>
+        <p id="library-note" role="status"></p>
+        <ol id="saved-matches"></ol>
       </section>
 
       <section id="tournament" class="side" data-view="tournament" hidden aria-label="Tournament">
@@ -117,43 +73,87 @@
             <ol id="past-list"></ol>
           </section>
         </div>
-        <div id="tournament-view" hidden>
-          <header class="state">
-            <div class="outline">
-              <h1 id="tournament-status" role="status"></h1>
-              <div class="spent" aria-hidden="true"><i id="tournament-progress"></i></div>
-              <p id="tournament-now"></p>
-              <p id="tournament-error" class="error" role="alert"></p>
-              <p id="tournament-damaged"></p>
-            </div>
-            <div class="actions">
-              <button type="button" id="retry-tournament" class="primary">Retry turn</button>
-              <button type="button" id="forfeit-match">Forfeit match</button>
-              <button type="button" id="stop-tournament">Stop tournament</button>
-              <button type="button" id="continue-tournament" class="primary">Continue</button>
-              <button type="button" id="close-tournament">All tournaments</button>
-            </div>
-          </header>
-          <div class="standings" role="region" aria-label="Standings" tabindex="0">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col"><abbr title="Place">#</abbr></th>
-                  <th scope="col">Player</th>
-                  <th scope="col" id="points-head">Points</th>
-                  <th scope="col">Played</th>
-                  <th scope="col">Won</th>
-                  <th scope="col">Drawn</th>
-                  <th scope="col">Lost</th>
-                  <th scope="col"><abbr title="Illegal moves">Illegal</abbr></th>
-                  <th scope="col"><abbr title="Matches lost by forfeit">Forfeits</abbr></th>
-                  <th scope="col"><abbr title="Average time per turn">Time</abbr></th>
-                </tr>
-              </thead>
-              <tbody id="standings"></tbody>
-            </table>
+      </section>
+
+      <section id="game" class="side" hidden aria-label="Match">
+        <header class="state">
+          <div class="outline">
+            <h1 id="status" role="status" tabindex="-1"></h1>
+            <p id="detail"></p>
+            <p id="game-error" class="error" role="alert"></p>
           </div>
+          <div class="actions" data-view="play">
+            <button type="button" id="retry" class="primary" hidden>Retry turn</button>
+            <button type="button" id="resign">Resign</button>
+            <button type="button" id="stop">Stop match</button>
+            <button type="button" id="again" class="primary">New match</button>
+          </div>
+          <div class="actions" data-view="library" hidden>
+            <button type="button" id="resume" class="primary">Resume match</button>
+            <button type="button" id="leave">Back</button>
+          </div>
+          <div class="actions" data-view="tournament" hidden>
+            <button type="button" id="retry-tournament" class="primary">Retry turn</button>
+            <button type="button" id="forfeit-match">Forfeit match</button>
+            <button type="button" id="stop-tournament">Stop tournament</button>
+            <button type="button" id="continue-tournament" class="primary">Continue</button>
+            <button type="button" id="close-tournament">All tournaments</button>
+          </div>
+        </header>
+        <div id="turn-time" class="spent" aria-hidden="true" hidden><i></i></div>
+        <div id="game-tabs" role="tablist" aria-label="Tournament" hidden>
+          <button type="button" role="tab" id="match-tab" data-tab="match" aria-controls="match-panel">Match</button>
+          <button type="button" role="tab" id="standings-tab" data-tab="standings" aria-controls="standings-panel">Standings</button>
+          <button type="button" role="tab" id="schedule-tab" data-tab="schedule" aria-controls="schedule-panel">Schedule</button>
+        </div>
+        <div id="match-panel">
+          <details id="game-pieces" hidden>
+            <summary>New pieces</summary>
+            <dl class="new-ones"></dl>
+          </details>
+          <div id="thinking" role="region" aria-label="What the player said and did" tabindex="0"></div>
+          <ol id="moves" aria-label="Moves"></ol>
+        </div>
+        <div id="standings-panel" class="standings" role="tabpanel" aria-labelledby="standings-tab" tabindex="0" hidden>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col"><abbr title="Place">#</abbr></th>
+                <th scope="col">Player</th>
+                <th scope="col" id="points-head">Points</th>
+                <th scope="col">Played</th>
+                <th scope="col">Won</th>
+                <th scope="col">Drawn</th>
+                <th scope="col">Lost</th>
+                <th scope="col"><abbr title="Illegal moves">Illegal</abbr></th>
+                <th scope="col"><abbr title="Matches lost by forfeit">Forfeits</abbr></th>
+                <th scope="col"><abbr title="Average time per turn">Time</abbr></th>
+              </tr>
+            </thead>
+            <tbody id="standings"></tbody>
+          </table>
+        </div>
+        <div id="schedule-panel" role="tabpanel" aria-labelledby="schedule-tab" hidden>
           <div id="pairings"></div>
+        </div>
+        <div id="controls" role="group" aria-label="Go through the match">
+          <button type="button" id="first" aria-label="First" title="First"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5l-9 7 9 7z"/></svg></button>
+          <button type="button" id="previous" aria-label="Previous" title="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-8 7 8 7"/></svg></button>
+          <button type="button" id="play">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="off" d="M8 5l11 7-11 7z"/><path class="on" d="M8 5v14M16 5v14"/></svg>
+          </button>
+          <button type="button" id="next" aria-label="Next" title="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l8 7-8 7"/></svg></button>
+          <button type="button" id="last" aria-label="Last" title="Last"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l9 7-9 7z"/></svg></button>
+          <select id="pace" aria-label="Pace of the moves">
+            <option value="0">As played</option>
+            <option value="500">0.5 s per move</option>
+            <option value="1000" selected>1 s per move</option>
+            <option value="3000">3 s per move</option>
+          </select>
+          <button type="button" data-flip aria-label="Flip board" title="Flip board"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v14l-3-3M17 20V6l3 3"/></svg></button>
+          <button type="button" id="sound">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10z"/><path class="off" d="M17 9a4 4 0 010 6"/><path class="on" d="M17 10l4 4M21 10l-4 4"/></svg>
+          </button>
         </div>
       </section>
 

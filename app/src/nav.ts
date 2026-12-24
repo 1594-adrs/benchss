@@ -1,4 +1,5 @@
 import * as board from "./board";
+import * as game from "./game";
 
 const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-open]")];
 const views = [...document.querySelectorAll<HTMLElement>("[data-view]")];
@@ -18,6 +19,7 @@ export function open(name: string) {
     if (tab.dataset.open === name) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
+  game.close();
   board.closePromotion();
   board.ask([], () => {});
   shows[name]?.();

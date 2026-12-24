@@ -3,7 +3,7 @@
 #add-entrant { justify-self: start; }
 
 /* Entry list */
-#entrants { counter-reset: entrant; border-top: 1.5px solid var(--ink); }
+#entrants { counter-reset: entrant; border-top: 1px solid var(--rule); }
 .entrant {
   counter-increment: entrant;
   display: grid;
@@ -23,24 +23,20 @@
 #tournament-total { padding-bottom: 0.6rem; }
 
 /* Earlier tournaments */
-#past-title { padding-bottom: 0.5rem; border-bottom: 1.5px solid var(--ink); }
+#past-title { padding-bottom: 0.5rem; border-bottom: 1px solid var(--rule); }
 #past-list li { display: grid; gap: 0.3rem; padding: 0.8rem 0; border-bottom: 1px solid var(--rule); }
 #past p { overflow-wrap: anywhere; }
 #past .progress { color: var(--faded); }
 #past .actions { margin-top: 0.3rem; }
 
 /* Tournament sheet */
-#tournament-view .spent { max-width: 26rem; margin-block: 0.5rem; }
-#tournament-now, #tournament-damaged { overflow-wrap: anywhere; }
-
-.standings { overflow-x: auto; }
 .standings table { width: 100%; border-collapse: separate; border-spacing: 0; }
-.standings th, .standings td { padding: 0.4rem 0.4rem; border-bottom: 1px solid var(--rule); font-size: 0.95rem; text-align: right; white-space: nowrap; }
+.standings th, .standings td { padding: 0.45rem 0.2rem; border-bottom: 1px solid var(--rule); font-size: 0.9rem; text-align: right; white-space: nowrap; }
 .standings tr > :first-child { padding-left: 1rem; font-family: var(--display); font-size: 1.1rem; color: var(--wood); }
 .standings tr > :last-child { padding-right: 1rem; }
-.standings thead th { border-bottom: 1.5px solid var(--ink); font-size: 0.875rem; font-weight: 400; color: var(--faded); }
+.standings thead th { border-bottom: 1px solid var(--rule); font-size: 0.8rem; font-weight: 400; color: var(--faded); }
 .standings abbr { text-decoration: none; }
-.standings tr > :nth-child(2) { position: sticky; left: 0; min-width: 7rem; text-align: left; white-space: normal; overflow-wrap: anywhere; background: var(--slip); }
+.standings tr > :nth-child(2) { position: sticky; left: 0; min-width: 6rem; text-align: left; white-space: normal; overflow-wrap: anywhere; background: var(--slip); }
 .standings tbody th { font-weight: 600; }
 .standings tbody .points { font-size: 1.2rem; font-weight: 600; text-align: right; color: var(--ink); }
 .standings tbody .playing > * { background: var(--wash); }
@@ -83,7 +79,3 @@ button.pairing:focus-visible { outline-offset: -3px; }
   #pairings ol { columns: 2; column-gap: 2rem; }
 }
 
-@media (min-width: 900px) {
-  main:has(> #tournament:not([hidden])) { --board: min(100vh - 18.5rem, 34vw, 32rem); }
-  main:has(> #tournament:not([hidden]) #tournament-view:not([hidden]) tr:nth-child(7)) { --board: 20rem; gap: 1.5rem; }
-}

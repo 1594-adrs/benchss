@@ -1,14 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { MatchEvent, MatchResult } from "./api";
-import { checkVariant } from "./api";
 import * as board from "./board";
 import { byId, make } from "./dom";
+import * as game from "./game";
 import "./library.css";
 import { resume } from "./match";
 import * as nav from "./nav";
 import { orient, showNames } from "./players";
-import { describeResult, points } from "./result";
-import { makeSheet } from "./sheet";
+import { describeResult, moves, points } from "./result";
 import { showPieces } from "./variant";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -24,39 +23,28 @@ interface Saved {
   } | null;
 }
 
-interface Step {
-  fen: string;
-  mv: string;
-  white: string;
-  black: string;
-}
-
-const index = byId("saved-list");
+const index = byId("library");
 const list = byId("saved-matches");
 const note = byId("library-note");
-const review = byId("review");
-const title = byId("review-title");
 const resumeButton = byId<HTMLButtonElement>("resume");
-const sheet = makeSheet(byId("review-sheet"), { pick: go });
 
-let steps: Step[] = [];
-let step = 0;
 let leave = () => {};
 let resumeShown = () => {};
 
+function playedAt(file: string): string {
+  const date = new Date(Number(file.replace(".json", "")));
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+}
+
 function row({ file, summary }: Saved): HTMLElement {
   const item = make("li");
-  const date = new Date(Number(file.replace(".json", "")));
-  const when = Number.isNaN(date.getTime())
-    ? ""
-    : date.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+  const when = playedAt(file);
   if (!summary) {
     item.className = "unreadable";
     item.append(make("p", "", `${file} cannot be read`), make("p", "when", when));
     return item;
   }
   const { white, black, variant, result, plies } = summary;
-  const moves = Math.ceil(plies / 2);
   const button = make("button");
   button.type = "button";
   button.dataset.file = file;
@@ -65,7 +53,7 @@ function row({ file, summary }: Saved): HTMLElement {
     make("span", "points", points(result).join("–")),
     make("span", "side-name black", black),
     make("span", "outcome", result ? describeResult(result) : "Not finished."),
-    make("span", "about", `${variant}, ${moves} ${moves === 1 ? "move" : "moves"}`),
+    make("span", "about", `${variant}, ${moves(plies)}`),
     make("span", "when", when),
   );
   button.addEventListener("click", () => void open(file));
@@ -74,8 +62,7 @@ function row({ file, summary }: Saved): HTMLElement {
 }
 
 function showList() {
-  review.hidden = true;
-  index.hidden = false;
+  game.close();
   showPieces([]);
   board.show(START);
   showNames();
@@ -97,106 +84,47 @@ async function open(file: string) {
   try {
     const { events } = await invoke<{ events: MatchEvent[] }>("open_match", { file });
     if (!index.offsetParent) return;
-    view(events, () => {
+    view(events, playedAt(file), () => {
       showList();
       list.querySelector<HTMLElement>(`[data-file="${file}"]`)?.focus();
     });
     resumeButton.hidden = events.some((event) => "Ended" in event && event.Ended.result !== "Stopped");
-    resumeShown = () => {
-      go(steps.length - 1);
-      resume({ file, events });
-    };
+    resumeShown = () => resume({ file, events });
   } catch (reason) {
     note.textContent = String(reason);
   }
 }
 
-function readSteps(events: MatchEvent[]): Step[] {
-  const found: Step[] = [];
-  for (const event of events) {
-    const last = found[found.length - 1];
-    if ("Started" in event) {
-      const { start_fen, white, black } = event.Started;
-      found.push({ fen: start_fen, mv: "", white, black });
-    } else if ("Moved" in event && last) {
-      found.push({ ...last, fen: event.Moved.fen, mv: event.Moved.mv });
-    } else if ("Resumed" in event && last) {
-      Object.assign(last, event.Resumed);
-    }
-  }
-  return found;
-}
-
-function go(wanted: number) {
-  step = Math.max(0, Math.min(wanted, steps.length - 1));
-  const shown = steps[step];
-  if (!shown) return;
-  board.show(shown.fen, shown.mv);
-  showNames(shown.white, shown.black);
-  sheet.mark(step);
-}
-
-async function showVariant(events: MatchEvent[]) {
-  const shown = steps;
-  const start = events.find((event) => "Started" in event) as
-    | { Started: { variant_json: string } }
-    | undefined;
-  if (!start) return;
-  const { pieces } = await checkVariant(start.Started.variant_json);
-  if (shown !== steps || review.hidden) return;
-  showPieces(pieces);
-  go(step);
-}
-
-function view(events: MatchEvent[], back: () => void) {
-  steps = readSteps(events);
+function view(events: MatchEvent[], when: string, back: () => void) {
   leave = back;
-  index.hidden = true;
-  review.hidden = false;
   resumeButton.hidden = true;
-  const last = steps[steps.length - 1];
-  title.textContent = last ? `${last.white} – ${last.black}` : "";
-  const ended = events.find((event) => "Ended" in event);
-  const result = ended && "Ended" in ended ? ended.Ended.result : null;
-  byId("review-result").textContent = result ? describeResult(result) : "Not finished.";
-  byId("review-score").replaceChildren(...points(result).map((side) => make("span", "", side)));
-  sheet.fill(events);
-  showPieces([]);
   orient("White");
-  go(steps.length - 1);
-  void showVariant(events).catch(() => {});
+  game.show();
+  game.fill(events);
+  const names = { White: "White", Black: "Black" };
+  let result: MatchResult | null = null;
+  for (const event of events) {
+    if ("Started" in event) Object.assign(names, { White: event.Started.white, Black: event.Started.black });
+    if ("Resumed" in event) Object.assign(names, { White: event.Resumed.white, Black: event.Resumed.black });
+    if ("Ended" in event) result = event.Ended.result;
+  }
+  const [white] = points(result);
+  const verb = white === "1" ? "beat" : white === "0" ? "lost to" : white ? "drew with" : "against";
+  game.say(
+    `${names.White} ${verb} ${names.Black}`,
+    [result ? describeResult(result) : "Not finished.", `${moves(game.count())}.`, when].join(" ").trim(),
+  );
   scrollTo(0, 0);
-  title.focus({ preventScroll: true });
+  byId("status").focus({ preventScroll: true });
 }
 
 /** Shows a match in this section, read-only; `back` runs when the user leaves it with Back. */
 export function showRecord(events: MatchEvent[], back: () => void): void {
   nav.open("library");
-  view(events, back);
+  view(events, "", back);
 }
 
-const KEYS: Record<string, () => number> = {
-  ArrowLeft: () => step - 1,
-  ArrowUp: () => step - 1,
-  ArrowRight: () => step + 1,
-  ArrowDown: () => step + 1,
-  Home: () => 0,
-  End: () => steps.length - 1,
-};
-
 export function initLibrary() {
-  for (const [id, key] of [
-    ["first", "Home"], ["previous", "ArrowLeft"], ["next", "ArrowRight"], ["last", "End"],
-  ] as const) {
-    byId(id).addEventListener("click", () => go(KEYS[key]?.() ?? step));
-  }
-  document.addEventListener("keydown", (event) => {
-    const wanted = KEYS[event.key];
-    if (!wanted || !review.offsetParent || event.defaultPrevented) return;
-    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-    event.preventDefault();
-    go(wanted());
-  });
   byId("leave").addEventListener("click", () => leave());
   resumeButton.addEventListener("click", () => resumeShown());
   nav.register("library", () => void load());
