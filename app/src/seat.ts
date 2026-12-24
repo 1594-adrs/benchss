@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { SeatConfig } from "./api";
 import { byId } from "./dom";
 
@@ -22,9 +23,19 @@ function host(url: string): string {
 export interface SeatForm {
   element: HTMLFieldSetElement;
   read(): SeatConfig;
+  fill(config: SeatConfig): void;
   /** Shows the fields of the chosen player; call it after changing values from code. */
   refresh(): void;
 }
+
+// A closed <details> hides the field the browser wants to point at.
+document.addEventListener("invalid", ({ target }) => {
+  let settings = (target as HTMLElement).closest("details");
+  while (settings) {
+    settings.open = true;
+    settings = settings.parentElement?.closest("details") ?? null;
+  }
+}, true);
 
 /** A form for one player. Its fields are named `<prefix>.<field>`, such as `white.kind`. */
 export function seatForm(prefix: string, title: string, { human = true } = {}): SeatForm {
@@ -34,13 +45,22 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
   legend.textContent = title;
   for (const input of element.querySelectorAll<Field>("[name]")) input.name = `${prefix}.${input.name}`;
   const field = (name: string) => element.querySelector(`[name="${prefix}.${name}"]`) as Field;
-  if (!human) element.querySelector('option[value="human"]')?.remove();
+  const kinds = [...element.querySelectorAll<HTMLInputElement>('[type="radio"]')];
+  const chosenKind = () => kinds.find((radio) => radio.checked)?.value ?? "";
+  const choose = (kind: string) => {
+    for (const radio of kinds) radio.checked = radio.value === kind;
+  };
+  if (!human) {
+    kinds[0]?.closest("label")?.remove();
+    element.querySelector(".own-name")?.remove();
+    choose("uci");
+  }
   let keyChosen = false;
 
   function refresh() {
     // A key pasted instead of a name must not stay in a hidden field, which is remembered.
     if (!VARIABLE_NAME.test(field("key_variable").value.trim())) field("key_variable").value = "";
-    const kind = field("kind").value;
+    const kind = chosenKind();
     for (const part of element.querySelectorAll<HTMLFieldSetElement>("[data-kind]")) {
       const used = (part.dataset.kind ?? "").split(" ").includes(kind);
       part.hidden = !used;
@@ -52,7 +72,8 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
     const text = (key: string) => field(key).value.trim();
     const number = (key: string) => Number(text(key));
     const optional = (key: string) => text(key) || null;
-    const kind = text("kind");
+    const kind = chosenKind();
+    const name = human ? { name: optional("name") } : {};
     const limits = {
       tool_calls: number("tool_calls") || 1,
       simulations: number("simulations"),
@@ -65,10 +86,11 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
           return [option.trim(), value.join("=").trim()];
         });
         const search = { [text("search")]: number("amount") };
-        return { player: { kind, path: text("path"), options, search }, limits };
+        return { ...name, player: { kind, path: text("path"), options, search }, limits };
       }
       case "llm":
         return {
+          ...name,
           player: {
             kind,
             protocol: text("protocol"),
@@ -82,16 +104,48 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
         };
       case "claude_code":
         return {
+          ...name,
           player: { kind, model: optional("claude_model"), effort: optional("effort") },
           limits,
         };
       default:
-        return { player: { kind }, limits };
+        return { ...name, player: { kind }, limits };
     }
   }
 
+  function fill({ name, player, limits }: SeatConfig) {
+    const { kind, options, search, keep_history, model, ...rest } = player;
+    const values: Record<string, unknown> = { ...rest };
+    if (human) values.name = name;
+    if (kind === "uci") {
+      values.options = (options as [string, string][]).map(([option, value]) => `${option} = ${value}`).join("\n");
+      [[values.search, values.amount]] = Object.entries(search as Record<string, number>) as [[string, number]];
+    }
+    if (kind === "llm") {
+      values.model = model;
+      (field("keep_history") as HTMLInputElement).checked = !!keep_history;
+      keyChosen = true;
+    }
+    if (kind === "claude_code") values.claude_model = model;
+    if (kind !== "human") Object.assign(values, limits);
+    for (const [key, value] of Object.entries(values)) {
+      const input: Field | null = field(key);
+      if (input) input.value = String(value ?? "");
+    }
+    choose(kind);
+    refresh();
+  }
+
+  const path = field("path");
+  element.querySelector(".browse")?.addEventListener("click", async () => {
+    const picked = await invoke<string | null>("pick_engine");
+    if (!picked) return;
+    path.value = picked;
+    path.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
   element.addEventListener("change", ({ target }) => {
-    if (target === field("kind")) refresh();
+    if (kinds.includes(target as HTMLInputElement)) refresh();
     const defaults = target === field("protocol") && DEFAULTS[field("protocol").value];
     if (defaults) {
       field("base_url").value = defaults[0];
@@ -107,5 +161,5 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
     }
   });
   refresh();
-  return { element, read, refresh };
+  return { element, read, fill, refresh };
 }

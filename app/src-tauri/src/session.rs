@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use benchss_arena::{Event, Match, MatchRecord, Retrier, Seat};
 use benchss_rules::{Color, Position, RuleSet};
 use serde::Serialize;
+use serde_json::{Value, json};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::broadcast::Receiver;
@@ -15,7 +16,7 @@ use tokio::sync::watch;
 use crate::activity::Activity;
 use crate::config::{MatchConfig, SeatConfig, rules};
 use crate::human::HumanInput;
-use crate::library;
+use crate::library::{self, SavedMatch};
 use crate::tournament::write;
 
 const STANDARD_LETTERS: &str = "kqrbnp";
@@ -194,6 +195,7 @@ async fn launch(
         let _ = messages.send(message);
     });
     let (human_turns, asks) = unbounded_channel();
+    let seats = json!({ "white": &white, "black": &black });
     let seat = async |name: &str, seat: SeatConfig| {
         let seat = seat.seat(rules, &human_turns).await;
         seat.map_err(|error| format!("{name}: {error}"))
@@ -206,7 +208,7 @@ async fn launch(
     let retrier = game.retrier();
     let humans = app.state::<Humans>();
     let mut inputs = humans.lock();
-    activity.run(move || stopper.stop(), run(game, folder, asks, sink))?;
+    activity.run(move || stopper.stop(), run(game, folder, seats, asks, sink))?;
     *inputs = [white, black];
     *app.state::<Pause>().lock() = Some(retrier);
     Ok(())
@@ -262,21 +264,31 @@ pub(crate) async fn forward(
     }
 }
 
-async fn run(game: Match, folder: PathBuf, asks: UnboundedReceiver<Message>, sink: Sink) {
+async fn run(
+    game: Match,
+    folder: PathBuf,
+    seats: Value,
+    asks: UnboundedReceiver<Message>,
+    sink: Sink,
+) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     let path = folder.join(format!("{}.json", now.as_millis()));
     let sink = Arc::new(sink);
     let events = game.events();
-    let saving =
-        tauri::async_runtime::spawn(save_moves(game.records(), path.clone(), sink.clone()));
+    let saving = tauri::async_runtime::spawn(save_moves(
+        game.records(),
+        path.clone(),
+        seats.clone(),
+        sink.clone(),
+    ));
     let running = tauri::async_runtime::spawn(game.run());
     forward(events, asks, &sink).await;
     let ended = running.await;
     let _ = saving.await;
     let message = match ended {
-        Ok(record) => match save(&path, &record) {
+        Ok(record) => match save(&path, record, &seats) {
             Ok(()) => Message::Saved { path },
             Err(error) => Message::Failed {
                 message: format!("The match could not be saved: {error}"),
@@ -292,11 +304,16 @@ async fn run(game: Match, folder: PathBuf, asks: UnboundedReceiver<Message>, sin
 }
 
 /// Saves the match after every move, so that a crash costs only the turn in progress.
-async fn save_moves(mut records: watch::Receiver<MatchRecord>, path: PathBuf, sink: Arc<Sink>) {
+async fn save_moves(
+    mut records: watch::Receiver<MatchRecord>,
+    path: PathBuf,
+    seats: Value,
+    sink: Arc<Sink>,
+) {
     let mut failing = false;
     while records.changed().await.is_ok() {
         let record = records.borrow_and_update().clone();
-        let saved = save(&path, &record);
+        let saved = save(&path, record, &seats);
         let failed = saved.is_err();
         match saved {
             Ok(()) if failing => sink(Message::Saved { path: path.clone() }),
@@ -309,11 +326,15 @@ async fn save_moves(mut records: watch::Receiver<MatchRecord>, path: PathBuf, si
     }
 }
 
-fn save(path: &Path, record: &MatchRecord) -> std::io::Result<()> {
+fn save(path: &Path, record: MatchRecord, seats: &Value) -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    write(path, record)
+    let saved = SavedMatch {
+        events: record.events,
+        seats: Some(seats.clone()),
+    };
+    write(path, &saved)
 }
 
 #[cfg(test)]

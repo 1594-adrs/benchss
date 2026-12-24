@@ -8,9 +8,12 @@ use benchss_llm_players::{LlmConfig, LlmPlayer, Protocol};
 use benchss_rules::RuleSet;
 use benchss_uci_players::{Search, UciConfig, UciPlayer};
 use serde::{Deserialize, Serialize};
+use tauri::Window;
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::human::{HumanInput, HumanPlayer};
+use crate::named::NamedPlayer;
 use crate::session::Message;
 
 #[derive(Deserialize)]
@@ -22,6 +25,9 @@ pub struct MatchConfig {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct SeatConfig {
+    /// What the user calls this player, instead of the name it gives itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     player: PlayerConfig,
     limits: LimitsConfig,
 }
@@ -77,6 +83,22 @@ pub fn rules(variant_json: Option<&str>) -> Result<Arc<RuleSet>, String> {
         Some(json) => RuleSet::from_json(json).map_err(|error| error.to_string()),
         None => Ok(RuleSet::standard()),
     }
+}
+
+/// Asks for the program of an engine; `None` if the user cancels.
+#[tauri::command(async)]
+pub fn pick_engine(window: Window) -> Option<PathBuf> {
+    let mut dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Choose a chess engine");
+    if cfg!(windows) {
+        dialog = dialog
+            .add_filter("Programs", &["exe", "bat", "cmd"])
+            .add_filter("All files", &["*"]);
+    }
+    dialog.blocking_pick_file()?.into_path().ok()
 }
 
 fn is_variable_name(name: &str) -> bool {
@@ -156,6 +178,10 @@ impl SeatConfig {
                 };
                 Box::new(ClaudeCodePlayer::new(config, rules.clone()))
             }
+        };
+        let player = match self.name {
+            Some(name) if !name.trim().is_empty() => Box::new(NamedPlayer { name, player }),
+            _ => player,
         };
         let limits = Limits {
             tool_calls: self.limits.tool_calls,

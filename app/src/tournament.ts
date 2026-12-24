@@ -3,6 +3,7 @@ import {
   type Color, type MatchEvent, type MatchResult, type SeatConfig, type Variant, stopMatch,
 } from "./api";
 import * as board from "./board";
+import { askFirst, dismiss } from "./confirm";
 import { byId, make } from "./dom";
 import * as game from "./game";
 import { showRecord } from "./library";
@@ -51,6 +52,7 @@ interface Listed {
   tournament: { Ok: { variant: string; players: string[]; played: number; total: number } } | { Err: string };
 }
 
+const STORAGE = "tournament";
 const MIN_PLAYERS = 2;
 const MAX_PLAYERS = 12;
 const MAX_CROSS_RESULTS = 2;
@@ -81,7 +83,7 @@ function button(text: string, onClick: () => void, label = text): HTMLButtonElem
   return made;
 }
 
-function addEntrant() {
+function addEntrant(remembered?: Entrant) {
   added += 1;
   const element = make("li", "entrant");
   const name = make("input");
@@ -91,8 +93,12 @@ function addEntrant() {
   const label = make("label", "", "Name");
   label.append(name);
   const seat = seatForm(`entrant${added}`, "", { human: false });
+  if (remembered) {
+    name.value = remembered.name;
+    seat.fill(remembered.seat);
+  }
   const settings = make("details");
-  settings.open = true;
+  settings.open = !remembered;
   settings.append(make("summary", "", "Settings"), seat.element);
   const remove = button("Remove", () => {
     entrants = entrants.filter((entrant) => entrant.element !== element);
@@ -122,6 +128,28 @@ function countMatches() {
   const count = ((entrants.length * (entrants.length - 1)) / 2) * perPair.valueAsNumber;
   byId("tournament-total").textContent =
     perPair.validity.valid ? `${entrants.length} players, ${matches(count)} in total.` : "";
+  const fixed = entrants.filter(({ seat }) => {
+    const { kind, search } = seat.read().player;
+    return kind === "uci" && !("milliseconds" in (search as object));
+  });
+  byId("repeats").textContent = fixed.length > 1 && perPair.valueAsNumber > 2
+    ? "Engines that search by depth or nodes tend to repeat the same match. Search by time to get different ones."
+    : "";
+}
+
+function remember(players: Entrant[]) {
+  localStorage.setItem(STORAGE, JSON.stringify({ players, games: perPair.value }));
+}
+
+function recall() {
+  try {
+    const { players, games } = JSON.parse(localStorage.getItem(STORAGE) ?? "{}");
+    if (games) perPair.value = games;
+    for (const player of players ?? []) addEntrant(player);
+  } catch {
+    localStorage.removeItem(STORAGE);
+  }
+  while (entrants.length < MIN_PLAYERS) addEntrant();
 }
 
 const matches = (count: number) => (count === 1 ? "1 match" : `${count} matches`);
@@ -304,6 +332,7 @@ function onUpdate(update: Update) {
       break;
     case "finished":
       running = false;
+      dismiss();
       current = 0;
       resume();
       nav.lock(false);
@@ -437,6 +466,7 @@ async function start() {
       players: entrants.map(({ name, seat }) => ({ name: name.value.trim(), seat: seat.read() })),
       games_per_pair: perPair.valueAsNumber,
     };
+    remember(config.players);
     await run("start_tournament", { config }, setupError);
   } catch (reason) {
     setupError.textContent = String(reason);
@@ -448,18 +478,16 @@ async function start() {
 
 export function initTournament() {
   form.querySelector(".rules")?.replaceWith(picker.element);
-  for (let count = 0; count < MIN_PLAYERS; count++) addEntrant();
+  recall();
   addButton.addEventListener("click", () => {
-    for (const settings of entrantList.querySelectorAll("details")) settings.open = false;
+    for (const settings of entrantList.querySelectorAll<HTMLDetailsElement>(".entrant > details")) settings.open = false;
     addEntrant();
     entrants.at(-1)?.name.focus();
   });
-  perPair.addEventListener("input", countMatches);
-  // A closed <details> hides the field the browser wants to point at.
-  form.addEventListener("invalid", ({ target }) => {
-    const settings = (target as HTMLElement).closest("details");
-    if (settings) settings.open = true;
-  }, true);
+  form.addEventListener("input", () => {
+    setupError.textContent = "";
+    countMatches();
+  });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     void start();
@@ -471,7 +499,10 @@ export function initTournament() {
       void invoke(command);
     });
   }
-  byId("stop-tournament").addEventListener("click", () => void stopMatch());
+  byId("stop-tournament").addEventListener("click", async () => {
+    const lost = "Stop the tournament? The match in progress is lost. You can continue later with the rest.";
+    if (await askFirst(lost, "Stop tournament")) void stopMatch();
+  });
   continueButton.addEventListener("click", () => {
     void run("continue_tournament", { id: report?.id }, byId("game-error"));
   });

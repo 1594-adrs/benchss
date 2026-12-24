@@ -5,6 +5,7 @@ mod activity;
 mod config;
 mod human;
 mod library;
+mod named;
 mod session;
 mod tournament;
 mod variants;
@@ -18,11 +19,13 @@ use crate::session::{Humans, Pause};
 
 fn main() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(Activity::default())
         .manage(Humans::default())
         .manage(tournament::Answers::default())
         .manage(Pause::default())
         .invoke_handler(tauri::generate_handler![
+            config::pick_engine,
             session::check_variant,
             session::notation,
             session::start_match,
@@ -45,6 +48,7 @@ fn main() {
             tournament::tournament_match,
             library::list_matches,
             library::open_match,
+            library::delete_match,
         ])
         .build(tauri::generate_context!())
         .expect("the app cannot start");

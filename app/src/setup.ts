@@ -1,4 +1,4 @@
-import type { MatchConfig } from "./api";
+import type { MatchConfig, SavedMatch } from "./api";
 import { piece } from "./board";
 import { byId } from "./dom";
 import { seatForm } from "./seat";
@@ -20,6 +20,7 @@ function remember() {
   const values: Record<string, string | boolean> = {};
   for (const element of form.elements) {
     const input = element as HTMLInputElement;
+    if (input.type === "radio" && !input.checked) continue;
     if (input.name) values[input.name] = input.type === "checkbox" ? input.checked : input.value;
   }
   localStorage.setItem(STORAGE, JSON.stringify(values));
@@ -38,11 +39,20 @@ function recall() {
     if (typeof value === "boolean") input.checked = value;
     else input.value = value;
   }
+  white.refresh();
+  black.refresh();
 }
 
 /** Opens the form for a new match, or to choose who goes on with a saved one, whose rules are set. */
-export function showSetup(resume: boolean) {
+export function showSetup(saved: SavedMatch | null) {
+  const resume = !!saved;
+  // The players of a resumed match do not replace those of the next new one.
+  if (resuming && !resume) recall();
   resuming = resume;
+  if (saved?.seats) {
+    white.fill(saved.seats.white);
+    black.fill(saved.seats.black);
+  }
   title.textContent = resume ? "Resume match" : "New match";
   button.textContent = action();
   variant.element.hidden = resume;
@@ -56,8 +66,7 @@ export function initSetup(start: (config: MatchConfig) => Promise<void>) {
   white.element.querySelector("legend")?.prepend(piece("K"));
   black.element.querySelector("legend")?.prepend(piece("k"));
   recall();
-  white.refresh();
-  black.refresh();
+  form.addEventListener("input", () => (error.textContent = ""));
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     button.disabled = true;
@@ -65,7 +74,7 @@ export function initSetup(start: (config: MatchConfig) => Promise<void>) {
     error.textContent = "";
     try {
       const config = { variant_json: resuming ? null : variant.json(), white: white.read(), black: black.read() };
-      remember();
+      if (!resuming) remember();
       await start(config);
     } catch (reason) {
       error.textContent = String(reason);

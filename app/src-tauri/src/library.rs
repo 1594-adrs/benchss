@@ -1,8 +1,19 @@
 use std::path::{Path, PathBuf};
 
 use benchss_arena::{Event, MatchRecord, MatchResult, RecordError};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::{AppHandle, Manager};
+
+/// A match as its file keeps it. A `MatchRecord` reads it too.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SavedMatch {
+    pub events: Vec<Event>,
+    /// The `SeatConfig` of `white` and `black`, to offer the same players when it goes on. Not
+    /// typed, so that a configuration this version does not know leaves the match readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seats: Option<Value>,
+}
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Saved {
@@ -20,6 +31,8 @@ struct Summary {
     plies: usize,
 }
 
+const NOT_A_MATCH: &str = "This is not the name of a saved match.";
+
 pub fn folder(app: &AppHandle) -> Result<PathBuf, String> {
     let data = app.path().app_data_dir();
     Ok(data.map_err(|error| error.to_string())?.join("matches"))
@@ -31,13 +44,25 @@ pub fn list_matches(app: AppHandle) -> Result<Vec<Saved>, String> {
 }
 
 #[tauri::command(async)]
-pub fn open_match(app: AppHandle, file: String) -> Result<MatchRecord, String> {
+pub fn open_match(app: AppHandle, file: String) -> Result<SavedMatch, String> {
     read(&folder(&app)?, &file)
+}
+
+#[tauri::command(async)]
+pub fn delete_match(app: AppHandle, file: String) -> Result<(), String> {
+    delete(&folder(&app)?, &file)
+}
+
+fn delete(folder: &Path, file: &str) -> Result<(), String> {
+    digits(file).ok_or(NOT_A_MATCH)?;
+    std::fs::remove_file(folder.join(file))
+        .map_err(|error| format!("{file} cannot be deleted: {error}"))
 }
 
 /// The record of a match that was stopped or cut off, the only kinds that can go on.
 pub fn unfinished(folder: &Path, file: &str) -> Result<MatchRecord, String> {
-    let record = read(folder, file)?;
+    let events = read(folder, file)?.events;
+    let record = MatchRecord { events };
     match record.result() {
         None | Some(MatchResult::Stopped) => Ok(record),
         _ => Err(RecordError::Finished.to_string()),
@@ -50,14 +75,14 @@ fn digits(file: &str) -> Option<&str> {
     (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())).then_some(digits)
 }
 
-fn read(folder: &Path, file: &str) -> Result<MatchRecord, String> {
-    digits(file).ok_or("This is not the name of a saved match.")?;
+fn read(folder: &Path, file: &str) -> Result<SavedMatch, String> {
+    digits(file).ok_or(NOT_A_MATCH)?;
     let unreadable = |error: String| format!("{file} cannot be read: {error}");
     let bytes = std::fs::read(folder.join(file)).map_err(|error| unreadable(error.to_string()))?;
-    let record: MatchRecord =
+    let saved: SavedMatch =
         serde_json::from_slice(&bytes).map_err(|error| unreadable(error.to_string()))?;
-    match record.events.first() {
-        Some(Event::Started { .. }) => Ok(record),
+    match saved.events.first() {
+        Some(Event::Started { .. }) => Ok(saved),
         _ => Err(unreadable(RecordError::NoStart.to_string())),
     }
 }
@@ -77,7 +102,10 @@ fn list(folder: &Path) -> Result<Vec<Saved>, String> {
     Ok(files
         .into_iter()
         .map(|file| Saved {
-            summary: read(folder, &file).ok().and_then(|record| summary(&record)),
+            summary: read(folder, &file).ok().and_then(|saved| {
+                let events = saved.events;
+                summary(&MatchRecord { events })
+            }),
             file,
         })
         .collect())
@@ -155,8 +183,12 @@ mod tests {
             &absolute,
         ] {
             let error = read(&folder, file).unwrap_err();
-            assert_eq!(error, "This is not the name of a saved match.", "{file}");
+            assert_eq!(error, NOT_A_MATCH, "{file}");
+            assert_eq!(delete(&folder, file).unwrap_err(), NOT_A_MATCH, "{file}");
         }
+        assert_eq!(delete(&folder, "1.json"), Ok(()));
+        assert!(!folder.join("1.json").exists());
+        assert!(delete(&folder, "1.json").is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 

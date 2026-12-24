@@ -2,6 +2,7 @@ import "./editor.css";
 import { invoke } from "@tauri-apps/api/core";
 import { checkVariant } from "./api";
 import * as board from "./board";
+import { askFirst } from "./confirm";
 import { byId, make } from "./dom";
 import * as nav from "./nav";
 import { showNames } from "./players";
@@ -59,7 +60,6 @@ const addButton = byId<HTMLButtonElement>("add-piece");
 const saveButton = byId<HTMLButtonElement>("save-variant");
 const error = byId("draft-error");
 const saved = byId("draft-saved");
-const dialog = byId<HTMLDialogElement>("confirm");
 
 let pieces: Piece[] = [];
 let squares = new Map<string, Placed>();
@@ -306,16 +306,6 @@ function load(variant: VariantJson) {
 async function startNew() {
   const { fen: start_fen } = await checkVariant(null);
   load({ name: "my-variant", pieces: [], start_fen, promotion: ["q", "r", "b", "n"] });
-}
-
-function askFirst(text: string, action: string): Promise<boolean> {
-  byId("confirm-text").textContent = text;
-  (dialog.querySelector(".primary") as HTMLElement).textContent = action;
-  dialog.returnValue = "";
-  dialog.showModal();
-  return new Promise((resolve) => {
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "yes"), { once: true });
-  });
 }
 
 const mayDiscard = async () =>

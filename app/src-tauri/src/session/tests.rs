@@ -107,12 +107,19 @@ async fn humans_play_correct_mistakes_and_resign() {
     let sink: Sink = Box::new(move |message| sender.send(message).unwrap());
     let rules = rules(None).unwrap();
     let human = json!({ "kind": "human" });
-    let config = config(human.clone(), human);
+    let mut config = json!({
+        "variant_json": null, "white": seat(human.clone()), "black": seat(human)
+    });
+    config["white"]["name"] = json!("Ada");
+    config["black"]["name"] = json!(" ");
+    let config: MatchConfig = serde_json::from_value(config).unwrap();
+    let seats = json!({ "white": &config.white, "black": &config.black });
     let (white, white_inputs) = config.white.seat(&rules, &asks).await.unwrap();
     let (black, black_inputs) = config.black.seat(&rules, &asks).await.unwrap();
+    assert_eq!([white.player.name(), black.player.name()], ["Ada", "Human"]);
     let game = Match::new(rules.start(), white, black);
     let folder = std::env::temp_dir().join(format!("benchss-app-{}", std::process::id()));
-    let running = tokio::spawn(run(game, folder.clone(), human_turns, sink));
+    let running = tokio::spawn(run(game, folder.clone(), seats.clone(), human_turns, sink));
 
     let mut asked = 0;
     let mut last_event = None;
@@ -141,7 +148,10 @@ async fn humans_play_correct_mistakes_and_resign() {
     };
     running.await.unwrap();
     assert_eq!(asked, 3);
-    let record: MatchRecord = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let record: MatchRecord = serde_json::from_slice(&bytes).unwrap();
+    let saved: SavedMatch = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved.seats, Some(seats));
     std::fs::remove_dir_all(folder).unwrap();
     assert_eq!(
         record.result(),
@@ -174,7 +184,7 @@ async fn a_stopped_match_goes_on_in_a_new_file() {
             None => Match::new(rules.start(), white, black),
         };
         let stopper = game.stopper();
-        let running = tokio::spawn(run(game, folder.clone(), human_turns, sink));
+        let running = tokio::spawn(run(game, folder.clone(), Value::Null, human_turns, sink));
         let mut moves = moves.iter();
         files.push(loop {
             match receiver.recv().await.unwrap() {
@@ -236,7 +246,7 @@ async fn waiting_match(
         }
         let _ = sender.send(message);
     });
-    tokio::spawn(run(game, folder.to_owned(), human_turns, sink));
+    tokio::spawn(run(game, folder.to_owned(), Value::Null, human_turns, sink));
     receiver
 }
 
@@ -313,7 +323,12 @@ async fn a_move_that_cannot_be_saved_is_told_once_and_then_saved() {
     let empty = MatchRecord { events: Vec::new() };
     let (records, receiver) = watch::channel(empty.clone());
     let path = blocked.join("1.json");
-    let saving = tokio::spawn(save_moves(receiver, path.clone(), Arc::new(sink)));
+    let saving = tokio::spawn(save_moves(
+        receiver,
+        path.clone(),
+        Value::Null,
+        Arc::new(sink),
+    ));
     let mut unsaved = 0;
     for _ in 0..3 {
         records.send_replace(empty.clone());

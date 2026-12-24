@@ -15,8 +15,8 @@
 }
 .entrant::before { content: counter(entrant); font-family: var(--display); font-size: 1.5rem; color: var(--wood); }
 .entrant > label input { font-family: var(--display); font-size: 1.2rem; font-weight: 600; }
-.entrant details { grid-column: 2 / -1; }
-.entrant summary { color: var(--faded); }
+.entrant > details { grid-column: 2 / -1; }
+.entrant > details > summary { color: var(--faded); }
 .entrant .seat { position: relative; padding: 0.6rem 0 0.4rem; }
 .entrant legend { position: absolute; clip-path: inset(50%); }
 .per-pair { width: 8.5rem; }

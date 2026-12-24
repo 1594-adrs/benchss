@@ -25,8 +25,15 @@ export type Message =
   | { kind: "failed"; message: string };
 
 export interface SeatConfig {
+  name?: string | null;
   player: { kind: string } & Record<string, unknown>;
   limits: { tool_calls: number; simulations: number; turn_seconds: number | null };
+}
+
+/** A match as its file keeps it; older files have no `seats`. */
+export interface SavedMatch {
+  events: MatchEvent[];
+  seats?: { white: SeatConfig; black: SeatConfig };
 }
 
 export interface MatchConfig {
@@ -58,4 +65,5 @@ export function startMatch(config: MatchConfig, onMessage: (message: Message) =>
 
 export const playMove = (color: Color, mv: string) => invoke<void>("play_move", { color, mv });
 export const resign = (color: Color) => invoke<void>("resign", { color });
+export const openMatch = (file: string) => invoke<SavedMatch>("open_match", { file });
 export const stopMatch = () => invoke<void>("stop_match");
