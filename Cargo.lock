@@ -99,7 +99,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "benchss-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "benchss-arena",
  "benchss-harness-players",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "benchss-arena"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "benchss-rules",
  "serde",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "benchss-harness-players"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "benchss-arena",
  "benchss-rules",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "benchss-llm-players"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "benchss-arena",
  "benchss-rules",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "benchss-rules"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "benchss-uci-players"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "benchss-arena",
  "benchss-rules",
