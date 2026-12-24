@@ -128,6 +128,7 @@
             </div>
             <div class="actions">
               <button type="button" id="retry-tournament" class="primary">Retry turn</button>
+              <button type="button" id="forfeit-match">Forfeit match</button>
               <button type="button" id="stop-tournament">Stop tournament</button>
               <button type="button" id="continue-tournament" class="primary">Continue</button>
               <button type="button" id="close-tournament">All tournaments</button>
@@ -293,7 +294,7 @@
           </select>
         </label>
         <label class="wide">Address <input name="base_url" type="url" required value="https://api.anthropic.com" spellcheck="false"></label>
-        <label class="wide">Environment variable with the key <input name="key_variable" value="ANTHROPIC_API_KEY" placeholder="None" spellcheck="false" autocomplete="off"></label>
+        <label class="wide">Environment variable with the key <input name="key_variable" value="ANTHROPIC_API_KEY" placeholder="None" pattern="\s*[A-Za-z_][A-Za-z0-9_]*\s*" title="The name of the variable, not the key itself" spellcheck="false" autocomplete="off"></label>
         <label class="check wide"><input name="keep_history" type="checkbox" checked> Keep one conversation for the whole match</label>
         <label>Model <input name="model" required value="claude-opus-5-6" spellcheck="false"></label>
       </fieldset>

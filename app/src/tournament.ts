@@ -42,7 +42,7 @@ type Update =
   | { kind: "report"; report: Report }
   | { kind: "playing"; n: number }
   | { kind: "event"; event: MatchEvent }
-  | { kind: "paused"; error: string }
+  | { kind: "paused"; error: string; loser: Color | null }
   | { kind: "finished" };
 
 interface Listed {
@@ -63,6 +63,7 @@ const setupError = byId("tournament-setup-error");
 const pastError = byId("past-error");
 const error = byId("tournament-error");
 const retryButton = byId("retry-tournament");
+const forfeitButton = byId("forfeit-match");
 const continueButton = byId("continue-tournament");
 const picker = variantPicker((text) => (setupError.textContent = text));
 
@@ -263,14 +264,18 @@ function render() {
 
 function resume() {
   retryButton.hidden = true;
+  forfeitButton.hidden = true;
   error.textContent = "";
 }
 
-function pause(message: string, retry: string) {
+/** Shows a failure; `loser` is the player that can forfeit the match because of it. */
+function pause(message: string, retry: string, loser: Color | null) {
   stopClock();
   error.textContent = message;
   retryButton.textContent = retry;
   retryButton.hidden = false;
+  forfeitButton.hidden = !loser;
+  if (loser) forfeitButton.title = `${seated(loser)?.name} loses this match and the tournament goes on`;
 }
 
 function showStart() {
@@ -292,7 +297,8 @@ function onEvent(event: MatchEvent) {
   } else if ("Moved" in event) {
     board.show(event.Moved.fen, event.Moved.mv);
   } else if ("Paused" in event) {
-    pause(`${seated(event.Paused.color)?.name} failed: ${event.Paused.error}`, "Retry turn");
+    const { color, error } = event.Paused;
+    pause(`${seated(color)?.name} failed: ${error}`, "Retry turn", color);
   } else if ("Ended" in event) {
     stopClock();
   }
@@ -316,7 +322,7 @@ function onUpdate(update: Update) {
       onEvent(update.event);
       break;
     case "paused":
-      pause(update.error, "Try again");
+      pause(update.error, "Try again", update.loser);
       break;
     case "finished":
       running = false;
@@ -460,10 +466,13 @@ export function initTournament() {
     event.preventDefault();
     void start();
   });
-  retryButton.addEventListener("click", () => {
-    retryButton.hidden = true;
-    void invoke("retry_tournament");
-  });
+  for (const [answer, command] of [[retryButton, "retry_tournament"], [forfeitButton, "forfeit_match"]] as const) {
+    answer.addEventListener("click", () => {
+      retryButton.hidden = true;
+      forfeitButton.hidden = true;
+      void invoke(command);
+    });
+  }
   byId("stop-tournament").addEventListener("click", () => void stopMatch());
   continueButton.addEventListener("click", () => {
     void run("continue_tournament", { id: report?.id }, error);

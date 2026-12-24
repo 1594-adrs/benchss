@@ -86,7 +86,7 @@ async function load() {
   try {
     const saved = await invoke<Saved[]>("list_matches");
     list.replaceChildren(...saved.map(row));
-    note.textContent = saved.length ? "" : "Matches appear here when they end or are stopped.";
+    note.textContent = saved.length ? "" : "Matches appear here from their first move.";
   } catch (reason) {
     note.textContent = `The saved matches cannot be listed: ${reason}`;
   }
@@ -101,7 +101,7 @@ async function open(file: string) {
       showList();
       list.querySelector<HTMLElement>(`[data-file="${file}"]`)?.focus();
     });
-    resumeButton.hidden = !events.some((event) => "Ended" in event && event.Ended.result === "Stopped");
+    resumeButton.hidden = events.some((event) => "Ended" in event && event.Ended.result !== "Stopped");
     resumeShown = () => {
       go(steps.length - 1);
       resume({ file, events });

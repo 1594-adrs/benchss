@@ -7,7 +7,17 @@ const DEFAULTS: Record<string, [url: string, model: string, key: string]> = {
   text: ["http://localhost:11434/v1", "", ""],
 };
 
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+function host(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
 
 export interface SeatForm {
   element: HTMLFieldSetElement;
@@ -25,8 +35,11 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
   for (const input of element.querySelectorAll<Field>("[name]")) input.name = `${prefix}.${input.name}`;
   const field = (name: string) => element.querySelector(`[name="${prefix}.${name}"]`) as Field;
   if (!human) element.querySelector('option[value="human"]')?.remove();
+  let keyChosen = false;
 
   function refresh() {
+    // A key pasted instead of a name must not stay in a hidden field, which is remembered.
+    if (!VARIABLE_NAME.test(field("key_variable").value.trim())) field("key_variable").value = "";
     const kind = field("kind").value;
     for (const part of element.querySelectorAll<HTMLFieldSetElement>("[data-kind]")) {
       const used = (part.dataset.kind ?? "").split(" ").includes(kind);
@@ -84,6 +97,13 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
       field("base_url").value = defaults[0];
       field("model").value = defaults[1];
       field("key_variable").value = defaults[2];
+      keyChosen = false;
+    }
+    if (target === field("key_variable")) keyChosen = true;
+    if (target === field("base_url") && !keyChosen) {
+      const [url = "", , key] = DEFAULTS[field("protocol").value] ?? [];
+      const moved = host(field("base_url").value) !== host(url);
+      if (moved && field("key_variable").value.trim() === key) field("key_variable").value = "";
     }
   });
   refresh();

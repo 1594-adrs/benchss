@@ -169,7 +169,7 @@ fn player(name: &str, url: &str) -> serde_json::Value {
         "name": name,
         "seat": {
             "player": {
-                "kind": "llm", "protocol": "text", "base_url": url, "model": "m",
+                "kind": "llm", "protocol": "text", "base_url": url, "model": name,
                 "key_variable": null, "effort": null, "keep_history": true,
             },
             "limits": { "tool_calls": 1, "simulations": 1, "turn_seconds": 30 },
@@ -236,6 +236,7 @@ impl Drop for Folder {
 }
 
 /// A model that never moves, so White forfeits every match at once; any status but 200 is an error.
+/// It does not know the model `missing`.
 fn server(status: u16) -> (String, Arc<AtomicU16>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -255,9 +256,13 @@ fn server(status: u16) -> (String, Arc<AtomicU16>) {
                     break;
                 }
             }
-            stream.read_exact(&mut vec![0; length]).unwrap();
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).unwrap();
             let reply = r#"{"choices":[{"message":{"content":"board"}}]}"#;
-            let status = current.load(Ordering::Relaxed);
+            let status = match String::from_utf8(body).unwrap() {
+                body if body.contains(r#""model":"missing""#) => 404,
+                _ => current.load(Ordering::Relaxed),
+            };
             let answer = format!(
                 "HTTP/1.1 {status} X\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{reply}",
                 reply.len()
@@ -271,24 +276,24 @@ fn server(status: u16) -> (String, Arc<AtomicU16>) {
 struct Running {
     updates: UnboundedReceiver<Update>,
     stop: watch::Sender<bool>,
-    retry: Arc<Notify>,
+    answers: Answers,
 }
 
 fn play(tournament: Tournament) -> Running {
     let (stop, stopped) = watch::channel(false);
     let (sender, updates) = unbounded_channel();
-    let retry = Arc::new(Notify::new());
+    let answers = Answers::default();
     let run = Run {
         tournament,
         stop: stopped,
-        retry: retry.clone(),
+        answers: answers.clone(),
         updates: Arc::new(move |update| drop(sender.send(update))),
     };
     tokio::spawn(run.play());
     Running {
         updates,
         stop,
-        retry,
+        answers,
     }
 }
 
@@ -300,12 +305,17 @@ impl Running {
 
     /// Waits for a pause, inside a turn or between matches.
     async fn paused(&mut self) -> String {
+        self.failed().await.0
+    }
+
+    /// The error of the next pause and the player that can forfeit.
+    async fn failed(&mut self) -> (String, Option<Color>) {
         loop {
             match self.next().await.unwrap() {
-                Update::Paused { error } => return error,
+                Update::Paused { error, loser } => return (error, loser),
                 Update::Event {
-                    event: Event::Paused { error, .. },
-                } => return error,
+                    event: Event::Paused { error, color },
+                } => return (error, Some(color)),
                 Update::Finished => panic!("finished without a pause"),
                 _ => {}
             }
@@ -318,7 +328,7 @@ impl Running {
         while let Some(update) = self.next().await {
             match update {
                 Update::Playing { n } => played.push(n),
-                Update::Paused { error } => panic!("{error}"),
+                Update::Paused { error, .. } => panic!("{error}"),
                 _ => {}
             }
         }
@@ -334,7 +344,7 @@ async fn continuing_plays_only_what_is_missing_or_damaged() {
     let load = || Tournament::load(path.clone()).unwrap();
     let tournament = Tournament::create(path.clone(), config(&["a", "b", "c"], 2, &url)).unwrap();
     assert_eq!(play(tournament).finish().await, [1, 2, 3, 4, 5, 6]);
-    let report = load().report().unwrap();
+    let report = load().report();
     assert!(report.games.iter().all(|game| game.result.is_some()));
     assert_eq!(report.table.iter().map(|row| row.played).sum::<u32>(), 12);
     assert!(play(load()).finish().await.is_empty());
@@ -358,14 +368,114 @@ async fn a_failing_server_pauses_until_the_turn_is_retried() {
     let tournament = Tournament::create(path.clone(), config(&["a", "b"], 2, &url)).unwrap();
     let mut running = play(tournament);
     assert!(running.paused().await.starts_with("400"));
-    running.retry.notify_waiters();
+    running.answers.retry.notify_waiters();
     assert!(running.paused().await.starts_with("400"));
     assert!(!match_file(&path, 1).exists());
     status.store(200, Ordering::Relaxed);
-    running.retry.notify_waiters();
+    running.answers.retry.notify_waiters();
     assert_eq!(running.finish().await, [2]);
-    let table = Tournament::load(path).unwrap().report().unwrap().table;
+    let table = Tournament::load(path).unwrap().report().table;
     assert_eq!(table.iter().map(|row| row.forfeits).sum::<u32>(), 2);
+}
+
+#[tokio::test]
+async fn a_failing_player_forfeits_and_the_others_play_on() {
+    let (url, _) = server(200);
+    let folder = Folder::new("forfeit");
+    let path = folder.0.join("17");
+    let config = config(&["a", "missing", "c"], 2, &url);
+    let mut running = play(Tournament::create(path.clone(), config).unwrap());
+    // The model that does not exist plays White in matches 3 and 4.
+    for _ in 0..2 {
+        let (error, loser) = running.failed().await;
+        assert!(error.starts_with("404 "), "{error}");
+        assert_eq!(loser, Some(Color::White));
+        running.answers.forfeit.notify_waiters();
+    }
+    assert_eq!(running.finish().await, [5, 6]);
+
+    let report = Tournament::load(path.clone()).unwrap().report();
+    assert!(report.games.iter().all(|game| game.result.is_some()));
+    for n in [3, 4] {
+        let record = read_match(&path, n).unwrap();
+        assert!(record.game().is_ok());
+        assert!(matches!(
+            record.result(),
+            Some(MatchResult::Forfeit { loser: Color::White, reason: ForfeitReason::PlayerError(error) })
+                if error.starts_with("404 ")
+        ));
+    }
+}
+
+#[tokio::test]
+async fn a_player_that_cannot_start_forfeits_and_the_others_play_on() {
+    let (url, _) = server(200);
+    let folder = Folder::new("absent");
+    let path = folder.0.join("17");
+    let mut tournament =
+        Tournament::create(path.clone(), config(&["a", "b", "c"], 1, &url)).unwrap();
+    tournament.config.players[1] = config(&["b", "x"], 1, "nowhere").players.remove(0);
+    let mut running = play(tournament);
+    for color in [Color::Black, Color::White] {
+        let (error, loser) = running.failed().await;
+        assert!(error.starts_with("b could not start: "), "{error}");
+        assert_eq!(loser, Some(color));
+        running.answers.forfeit.notify_waiters();
+    }
+    assert!(running.finish().await.is_empty());
+
+    let report = Tournament::load(path.clone()).unwrap().report();
+    let row = |player| {
+        report
+            .table
+            .iter()
+            .find(|row| row.player == player)
+            .unwrap()
+    };
+    let absent = row(1);
+    assert_eq!((absent.played, absent.losses, absent.forfeits), (2, 2, 2));
+    assert_eq!(absent.average_ms, None);
+    assert_eq!((row(0).wins, row(0).forfeits), (2, 0));
+    let record = read_match(&path, 1).unwrap();
+    assert!(record.game().unwrap().moves().is_empty());
+    assert!(matches!(
+        record.events.as_slice(),
+        [Event::Started { white, black, .. }, Event::Paused { color: Color::Black, .. }, Event::Ended { .. }]
+            if white == "a" && black == "b"
+    ));
+}
+
+#[test]
+fn a_tournament_from_the_first_version_still_opens() {
+    let folder = Folder::new("old");
+    let path = folder.0.join("17");
+    std::fs::create_dir_all(&path).unwrap();
+    let description = "Moves as a bishop or a knight.\\n".repeat(20);
+    let variant = format!(
+        r#"{{"name":"old","pieces":[{{"letter":"a","name":"Archbishop","betza":"BN","description":"{description}"}}],"promotion":["q","r","b","n"],"start_fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBAKBNR w KQkq - 0 1"}}"#
+    );
+    assert!(rules(Some(&variant)).is_err());
+    let variant = serde_json::to_string(&variant).unwrap();
+    let seat = |variable: &str| {
+        format!(
+            r#"{{"player":{{"kind":"llm","protocol":"open_ai","base_url":"http://example.com/v1","model":"m","key_variable":"{variable}","effort":null,"keep_history":true}},"limits":{{"tool_calls":30,"simulations":10,"turn_seconds":120}}}}"#
+        )
+    };
+    let config = format!(
+        r#"{{"variant_json":{variant},"players":[{{"name":"a","seat":{}}},{{"name":"b","seat":{}}}],"games_per_pair":1}}"#,
+        seat("OPENAI_API_KEY"),
+        seat("not-a-name")
+    );
+    std::fs::write(path.join("tournament.json"), config).unwrap();
+    let record = format!(
+        r#"{{"events":[{{"Started":{{"variant":"old","variant_json":{variant},"start_fen":"","white":"m","black":"m"}}}},{{"TurnStarted":{{"color":"White","ply":0}}}},{{"Ended":{{"result":{{"Forfeit":{{"loser":"White","reason":"Timeout"}}}}}}}}]}}"#
+    );
+    std::fs::write(path.join("1.json"), record).unwrap();
+    let report = Tournament::load(path).unwrap().report();
+    assert!(report.damaged.is_empty());
+    assert_eq!(report.table[0].wins, 1);
+    let listed = list(&folder.0).unwrap();
+    assert_eq!(listed[0].tournament.as_ref().unwrap().played, 1);
 }
 
 #[tokio::test]
@@ -394,7 +504,7 @@ async fn a_player_that_cannot_start_pauses_and_is_started_again() {
     for _ in 0..2 {
         let error = running.paused().await;
         assert!(error.starts_with("a could not start: "), "{error}");
-        running.retry.notify_waiters();
+        running.answers.retry.notify_waiters();
     }
     running.paused().await;
     running.stop.send_replace(true);

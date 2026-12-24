@@ -63,6 +63,17 @@ async fn bad_configurations_explain_themselves() {
     assert!(error.contains("BENCHSS_NO_SUCH_KEY is not set"));
     let error = config.black.seat(&rules, &asks).await.err().unwrap();
     assert!(error.starts_with("cannot run the engine: "));
+    for pasted in ["sk-ant-api03-secret", "a b", "", "1A", "Ñ", "A=B"] {
+        let config = self::config(llm(Some(pasted)), json!({ "kind": "human" }));
+        let error = config.white.seat(&rules, &asks).await.err().unwrap();
+        assert!(error.starts_with("Write the name of the environment variable"));
+        assert!(pasted.is_empty() || !error.contains(pasted), "{error}");
+    }
+    let mut remote = llm(Some("CARGO_PKG_NAME"));
+    remote["base_url"] = json!("http://api.example.com/v1");
+    let config = self::config(remote, json!({ "kind": "human" }));
+    let error = config.white.seat(&rules, &asks).await.err().unwrap();
+    assert!(error.contains("must start with https://"), "{error}");
     assert!(check_variant(Some("{}".into())).is_err());
 }
 
@@ -125,7 +136,7 @@ async fn humans_play_correct_mistakes_and_resign() {
             }
             Message::Saved { path } => break path,
             Message::Event { event } => last_event = Some(event),
-            Message::Failed { message } => panic!("{message}"),
+            Message::Unsaved { message } | Message::Failed { message } => panic!("{message}"),
         }
     };
     running.await.unwrap();
@@ -157,7 +168,7 @@ async fn a_stopped_match_goes_on_in_a_new_file() {
         let game = match files.first() {
             Some(path) => {
                 let file = path.file_name().unwrap().to_str().unwrap();
-                let record = library::stopped(&folder, file).unwrap();
+                let record = library::unfinished(&folder, file).unwrap();
                 Match::resume(record, white, black).unwrap()
             }
             None => Match::new(rules.start(), white, black),
@@ -180,7 +191,7 @@ async fn a_stopped_match_goes_on_in_a_new_file() {
                 },
                 Message::Saved { path } => break path,
                 Message::Event { .. } => {}
-                Message::Failed { message } => panic!("{message}"),
+                Message::Unsaved { message } | Message::Failed { message } => panic!("{message}"),
             }
         });
         running.await.unwrap();
@@ -195,4 +206,132 @@ async fn a_stopped_match_goes_on_in_a_new_file() {
     assert_eq!(first.game().unwrap().moves().len(), 2);
     assert_eq!(second.game().unwrap().moves().len(), 4);
     assert_eq!(second.result().unwrap().winner(), Some(Color::Black));
+}
+
+/// Two humans who play `moves` and then wait.
+async fn waiting_match(
+    record: Option<MatchRecord>,
+    moves: &[&str],
+    folder: &Path,
+) -> UnboundedReceiver<Message> {
+    let (asks, human_turns) = unbounded_channel();
+    let (sender, receiver) = unbounded_channel();
+    let rules = rules(None).unwrap();
+    let human = json!({ "kind": "human" });
+    let config = config(human.clone(), human);
+    let (white, white_inputs) = config.white.seat(&rules, &asks).await.unwrap();
+    let (black, black_inputs) = config.black.seat(&rules, &asks).await.unwrap();
+    let game = match record {
+        Some(record) => Match::resume(record, white, black).unwrap(),
+        None => Match::new(rules.start(), white, black),
+    };
+    let moves: Vec<String> = moves.iter().map(|&mv| mv.to_owned()).collect();
+    let moves = Mutex::new(moves.into_iter());
+    let inputs = [white_inputs.unwrap(), black_inputs.unwrap()];
+    let sink: Sink = Box::new(move |message| {
+        if let Message::YourTurn { color, .. } = &message
+            && let Some(mv) = moves.lock().unwrap().next()
+        {
+            let _ = inputs[usize::from(*color == Color::Black)].send(HumanInput::Move(mv));
+        }
+        let _ = sender.send(message);
+    });
+    tokio::spawn(run(game, folder.to_owned(), human_turns, sink));
+    receiver
+}
+
+const KILLED: &str = "BENCHSS_TEST_KILLED_MATCH";
+
+#[tokio::test]
+#[ignore = "a_killed_match_goes_on_from_its_last_move runs it as the process to kill"]
+async fn a_match_until_it_is_killed() {
+    let Ok(folder) = std::env::var(KILLED) else {
+        return;
+    };
+    let _messages = waiting_match(None, &["f2f3", "e7e5"], Path::new(&folder)).await;
+    std::future::pending().await
+}
+
+#[tokio::test]
+async fn a_killed_match_goes_on_from_its_last_move() {
+    let folder = std::env::temp_dir().join(format!("benchss-killed-{}", std::process::id()));
+    let mut process = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "session::tests::a_match_until_it_is_killed",
+            "--ignored",
+        ])
+        .env(KILLED, &folder)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let read = |path: &Path| -> Option<MatchRecord> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    };
+    let saved = || {
+        let entry = std::fs::read_dir(&folder).ok()?.next()?.ok()?;
+        let record = read(&entry.path())?;
+        (record.game().unwrap().moves().len() == 2).then_some((entry.path(), record))
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let (path, record) = loop {
+        if let Some(saved) = saved() {
+            break saved;
+        }
+        assert!(std::time::Instant::now() < deadline, "nothing was saved");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    process.kill().unwrap();
+    process.wait().unwrap();
+    assert_eq!(record.result(), None);
+
+    let file = path.file_name().unwrap().to_str().unwrap();
+    let unfinished = library::unfinished(&folder, file).unwrap();
+    assert_eq!(unfinished, record);
+    let mut messages = waiting_match(Some(unfinished), &["g2g4", "d8h4"], &folder).await;
+    let finished = loop {
+        match messages.recv().await.unwrap() {
+            Message::Saved { path } => break path,
+            Message::Unsaved { message } | Message::Failed { message } => panic!("{message}"),
+            _ => {}
+        }
+    };
+    assert_ne!(finished, path);
+    assert_eq!(read(&path), Some(record));
+    let finished = read(&finished).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(finished.game().unwrap().moves().len(), 4);
+    assert_eq!(finished.result().unwrap().winner(), Some(Color::Black));
+}
+
+#[tokio::test]
+async fn a_move_that_cannot_be_saved_is_told_once_and_then_saved() {
+    let blocked = std::env::temp_dir().join(format!("benchss-blocked-{}", std::process::id()));
+    std::fs::write(&blocked, "").unwrap();
+    let (sender, mut messages) = unbounded_channel();
+    let sink: Sink = Box::new(move |message| sender.send(message).unwrap());
+    let empty = MatchRecord { events: Vec::new() };
+    let (records, receiver) = watch::channel(empty.clone());
+    let path = blocked.join("1.json");
+    let saving = tokio::spawn(save_moves(receiver, path.clone(), Arc::new(sink)));
+    let mut unsaved = 0;
+    for _ in 0..3 {
+        records.send_replace(empty.clone());
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        while let Ok(message) = messages.try_recv() {
+            assert!(matches!(message, Message::Unsaved { .. }), "{message:?}");
+            unsaved += 1;
+        }
+    }
+    assert_eq!(unsaved, 1);
+    std::fs::remove_file(&blocked).unwrap();
+    records.send_replace(empty);
+    drop(records);
+    saving.await.unwrap();
+    assert_eq!(
+        messages.recv().await,
+        Some(Message::Saved { path: path.clone() })
+    );
+    assert!(path.exists());
+    std::fs::remove_dir_all(blocked).unwrap();
 }

@@ -79,6 +79,11 @@ pub fn rules(variant_json: Option<&str>) -> Result<Arc<RuleSet>, String> {
     }
 }
 
+fn is_variable_name(name: &str) -> bool {
+    let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    name.bytes().all(word) && !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit())
+}
+
 impl SeatConfig {
     pub async fn seat(
         self,
@@ -119,6 +124,10 @@ impl SeatConfig {
                 keep_history,
             } => {
                 let api_key = match key_variable {
+                    // It may be the key itself, so the message must not repeat it.
+                    Some(name) if !is_variable_name(&name) => {
+                        return Err("Write the name of the environment variable that holds the key, not the key itself.".into());
+                    }
                     Some(name) => Some(std::env::var(&name).map_err(|_| {
                         format!("The environment variable {name} is not set. Set it and restart Benchss.")
                     })?),

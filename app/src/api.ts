@@ -21,6 +21,7 @@ export type Message =
   | { kind: "event"; event: MatchEvent }
   | { kind: "your_turn"; color: Color; legal: string[] }
   | { kind: "saved"; path: string }
+  | { kind: "unsaved"; message: string }
   | { kind: "failed"; message: string };
 
 export interface SeatConfig {

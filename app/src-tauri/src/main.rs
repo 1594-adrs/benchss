@@ -20,7 +20,7 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(Activity::default())
         .manage(Humans::default())
-        .manage(tournament::Retry::default())
+        .manage(tournament::Answers::default())
         .manage(Pause::default())
         .invoke_handler(tauri::generate_handler![
             session::check_variant,
@@ -38,6 +38,7 @@ fn main() {
             tournament::start_tournament,
             tournament::continue_tournament,
             tournament::retry_tournament,
+            tournament::forfeit_match,
             tournament::list_tournaments,
             tournament::open_tournament,
             tournament::tournament_match,

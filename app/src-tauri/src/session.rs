@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
 
 use crate::activity::Activity;
 use crate::config::{MatchConfig, SeatConfig, rules};
@@ -22,10 +23,23 @@ const STANDARD_LETTERS: &str = "kqrbnp";
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Message {
-    Event { event: Event },
-    YourTurn { color: Color, legal: Vec<String> },
-    Saved { path: PathBuf },
-    Failed { message: String },
+    Event {
+        event: Event,
+    },
+    YourTurn {
+        color: Color,
+        legal: Vec<String>,
+    },
+    Saved {
+        path: PathBuf,
+    },
+    /// The last move could not be saved, but the match goes on.
+    Unsaved {
+        message: String,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 pub(crate) type Sink = Box<dyn Fn(Message) + Send + Sync>;
@@ -74,7 +88,10 @@ struct ExtraPiece {
 
 #[tauri::command]
 pub fn check_variant(json: Option<String>) -> Result<Variant, String> {
-    let rules = rules(json.as_deref())?;
+    Ok(describe(&rules(json.as_deref())?))
+}
+
+pub(crate) fn describe(rules: &Arc<RuleSet>) -> Variant {
     let pieces = rules
         .pieces()
         .iter()
@@ -88,11 +105,11 @@ pub fn check_variant(json: Option<String>) -> Result<Variant, String> {
             },
         })
         .collect();
-    Ok(Variant {
+    Variant {
         name: rules.name().to_owned(),
         fen: rules.start().to_fen(),
         pieces,
-    })
+    }
 }
 
 #[tauri::command]
@@ -106,7 +123,7 @@ pub async fn start_match(
     launch(&app, &rules, [config.white, config.black], messages, start).await
 }
 
-/// Goes on with a stopped match; the result is saved in a new file.
+/// Goes on with a match that did not finish; it is saved in a new file.
 #[tauri::command]
 pub async fn resume_match(
     app: AppHandle,
@@ -115,7 +132,9 @@ pub async fn resume_match(
     black: SeatConfig,
     messages: Channel<Message>,
 ) -> Result<(), String> {
-    let record = library::stopped(&library::folder(&app)?, &file)?;
+    // The file of a running match is not complete yet, so this comes before reading it.
+    app.state::<Activity>().check_idle()?;
+    let record = library::unfinished(&library::folder(&app)?, &file)?;
     let game = record.game().map_err(|error| error.to_string())?;
     let resume =
         |white, black| Match::resume(record, white, black).map_err(|error| error.to_string());
@@ -212,31 +231,57 @@ pub(crate) async fn forward(
 }
 
 async fn run(game: Match, folder: PathBuf, asks: UnboundedReceiver<Message>, sink: Sink) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let path = folder.join(format!("{}.json", now.as_millis()));
+    let sink = Arc::new(sink);
     let events = game.events();
+    let saving =
+        tauri::async_runtime::spawn(save_moves(game.records(), path.clone(), sink.clone()));
     let running = tauri::async_runtime::spawn(game.run());
     forward(events, asks, &sink).await;
-    let message = match running.await {
-        Ok(record) => match save(&record, &folder) {
-            Ok(path) => Message::Saved { path },
+    let ended = running.await;
+    let _ = saving.await;
+    let message = match ended {
+        Ok(record) => match save(&path, &record) {
+            Ok(()) => Message::Saved { path },
             Err(error) => Message::Failed {
                 message: format!("The match could not be saved: {error}"),
             },
         },
         Err(_) => Message::Failed {
-            message: "The match broke down because of an internal error. It was not saved.".into(),
+            message:
+                "The match broke down because of an internal error. Its moves are in Saved matches."
+                    .into(),
         },
     };
     sink(message);
 }
 
-fn save(record: &MatchRecord, folder: &Path) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(folder)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let path = folder.join(format!("{}.json", now.as_millis()));
-    write(&path, record)?;
-    Ok(path)
+/// Saves the match after every move, so that a crash costs only the turn in progress.
+async fn save_moves(mut records: watch::Receiver<MatchRecord>, path: PathBuf, sink: Arc<Sink>) {
+    let mut failing = false;
+    while records.changed().await.is_ok() {
+        let record = records.borrow_and_update().clone();
+        let saved = save(&path, &record);
+        let failed = saved.is_err();
+        match saved {
+            Ok(()) if failing => sink(Message::Saved { path: path.clone() }),
+            Err(error) if !failing => sink(Message::Unsaved {
+                message: format!("The last move could not be saved: {error}"),
+            }),
+            _ => {}
+        }
+        failing = failed;
+    }
+}
+
+fn save(path: &Path, record: &MatchRecord) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    write(path, record)
 }
 
 #[cfg(test)]

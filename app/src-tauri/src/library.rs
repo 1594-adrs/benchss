@@ -35,11 +35,11 @@ pub fn open_match(app: AppHandle, file: String) -> Result<MatchRecord, String> {
     read(&folder(&app)?, &file)
 }
 
-/// The record of a match that was stopped, the only kind that can go on.
-pub fn stopped(folder: &Path, file: &str) -> Result<MatchRecord, String> {
+/// The record of a match that was stopped or cut off, the only kinds that can go on.
+pub fn unfinished(folder: &Path, file: &str) -> Result<MatchRecord, String> {
     let record = read(folder, file)?;
     match record.result() {
-        Some(MatchResult::Stopped) => Ok(record),
+        None | Some(MatchResult::Stopped) => Ok(record),
         _ => Err(RecordError::Finished.to_string()),
     }
 }
@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn only_stopped_matches_can_go_on() {
+    fn only_unfinished_matches_can_go_on() {
         let draw = r#"{"Ended":{"result":{"Rules":{"outcome":"stalemate","winner":null}}}}"#;
         let files = [
             ("1.json", record(&[STARTED, STOPPED])),
@@ -201,9 +201,9 @@ mod tests {
             ("3.json", record(&[STARTED])),
         ];
         let folder = folder_with("stopped", &files);
-        assert!(stopped(&folder, "1.json").is_ok());
-        assert!(stopped(&folder, "2.json").is_err());
-        assert!(stopped(&folder, "3.json").is_err());
+        assert!(unfinished(&folder, "1.json").is_ok());
+        assert!(unfinished(&folder, "2.json").is_err());
+        assert!(unfinished(&folder, "3.json").is_ok());
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

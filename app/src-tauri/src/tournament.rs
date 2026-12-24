@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use tokio::sync::{Notify, watch};
 
 use crate::activity::Activity;
 use crate::config::{SeatConfig, rules};
-use crate::session::{Message, Sink, Variant, check_variant, forward};
+use crate::session::{Message, Sink, Variant, describe, forward};
 
 /// How uci-players words a forfeit for an answer that is not a legal move.
 const ILLEGAL_ENGINE_MOVE: &str = "the engine answered bestmove ";
@@ -57,7 +57,10 @@ impl Config {
                 ));
             }
         }
-        rules(self.variant_json.as_deref())
+        match &self.variant_json {
+            Some(json) => RuleSet::from_saved_json(json).map_err(|error| error.to_string()),
+            None => Ok(RuleSet::standard()),
+        }
     }
 }
 
@@ -247,11 +250,11 @@ impl Tournament {
         })
     }
 
-    fn report(&self) -> Result<Report, String> {
+    fn report(&self) -> Report {
         let games = self.schedule.iter().zip(&self.scores);
-        Ok(Report {
+        Report {
             id: folder_name(&self.folder),
-            variant: check_variant(self.config.variant_json.clone())?,
+            variant: describe(&self.rules),
             players: self.config.players.clone(),
             games: games
                 .map(|(pairing, score)| Game {
@@ -262,7 +265,29 @@ impl Tournament {
                 .collect(),
             table: table(self.config.players.len(), &self.schedule, &self.scores),
             damaged: self.damaged.clone(),
-        })
+        }
+    }
+
+    /// The record of a match without moves, forfeited by a player that could not start.
+    fn forfeited(&self, index: usize, loser: Color, error: String) -> MatchRecord {
+        let Pairing { white, black } = self.schedule[index];
+        let name = |player: usize| self.config.players[player].name.clone();
+        let started = Event::Started {
+            variant: self.rules.name().to_owned(),
+            variant_json: self.rules.to_json(),
+            start_fen: self.rules.start().to_fen(),
+            white: name(white),
+            black: name(black),
+        };
+        let paused = Event::Paused {
+            color: loser,
+            error: error.clone(),
+        };
+        let reason = ForfeitReason::PlayerError(error);
+        let result = MatchResult::Forfeit { loser, reason };
+        MatchRecord {
+            events: vec![started, paused, Event::Ended { result }],
+        }
     }
 }
 
@@ -298,10 +323,20 @@ struct Game {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Update {
-    Report { report: Report },
-    Playing { n: usize },
-    Event { event: Event },
-    Paused { error: String },
+    Report {
+        report: Report,
+    },
+    Playing {
+        n: usize,
+    },
+    Event {
+        event: Event,
+    },
+    /// A failure between turns; `loser` is the player that could not start, if that was it.
+    Paused {
+        error: String,
+        loser: Option<Color>,
+    },
     Finished,
 }
 
@@ -310,8 +345,21 @@ type Updates = Arc<dyn Fn(Update) + Send + Sync>;
 struct Run {
     tournament: Tournament,
     stop: watch::Receiver<bool>,
-    retry: Arc<Notify>,
+    answers: Answers,
     updates: Updates,
+}
+
+/// Why a match gave no record.
+struct Failure {
+    error: String,
+    loser: Option<Color>,
+}
+
+/// How the user ended a pause between turns.
+enum Answer {
+    Retry,
+    Forfeit,
+    Stop,
 }
 
 impl Run {
@@ -332,9 +380,13 @@ impl Run {
                 match self.play_match(index).await {
                     Ok(Some(record)) => break record,
                     Ok(None) => return,
-                    Err(error) => {
-                        if !self.pause(error).await {
-                            return;
+                    Err(Failure { error, loser }) => {
+                        match (self.pause(error.clone(), loser).await, loser) {
+                            (Answer::Stop, _) => return,
+                            (Answer::Forfeit, Some(loser)) => {
+                                break self.tournament.forfeited(index, loser, error);
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -344,7 +396,7 @@ impl Run {
             };
             while let Err(error) = write(&match_file(&self.tournament.folder, n), &record) {
                 let error = format!("Match {n} could not be saved: {error}");
-                if !self.pause(error).await {
+                if let Answer::Stop = self.pause(error, None).await {
                     return;
                 }
             }
@@ -355,21 +407,27 @@ impl Run {
     }
 
     fn report(&self) {
-        if let Ok(report) = self.tournament.report() {
-            (self.updates)(Update::Report { report });
-        }
+        let report = self.tournament.report();
+        (self.updates)(Update::Report { report });
     }
 
     /// Plays one match with new players; `None` if it was stopped before it began.
-    async fn play_match(&self, index: usize) -> Result<Option<MatchRecord>, String> {
+    async fn play_match(&self, index: usize) -> Result<Option<MatchRecord>, Failure> {
         let mut stop = self.stop.clone();
         let pairing = self.tournament.schedule[index];
         let (asks, human_turns) = unbounded_channel();
         let seats = async {
             let Tournament { config, rules, .. } = &self.tournament;
-            let white = config.players[pairing.white].seat(rules, &asks).await?;
-            let black = config.players[pairing.black].seat(rules, &asks).await?;
-            Ok::<_, String>((white, black))
+            let seat = async |player: usize, color| {
+                let seat = config.players[player].seat(rules, &asks).await;
+                seat.map_err(|error| Failure {
+                    error,
+                    loser: Some(color),
+                })
+            };
+            let white = seat(pairing.white, Color::White).await?;
+            let black = seat(pairing.black, Color::Black).await?;
+            Ok::<_, Failure>((white, black))
         };
         let (white, black) = tokio::select! {
             biased;
@@ -395,24 +453,26 @@ impl Run {
                     stopper.stop();
                     stopping = true;
                 }
-                () = self.retry.notified() => retrier.retry(),
+                () = self.answers.retry.notified() => retrier.retry(),
+                () = self.answers.forfeit.notified() => retrier.forfeit(),
                 () = &mut forwarding => break,
             }
         }
-        let record = running.await;
-        record
-            .map(Some)
-            .map_err(|_| "The match broke down because of an internal error.".into())
+        running.await.map(Some).map_err(|_| Failure {
+            error: "The match broke down because of an internal error.".into(),
+            loser: None,
+        })
     }
 
-    /// Waits for a retry; false if the tournament was stopped instead.
-    async fn pause(&mut self, error: String) -> bool {
-        let retried = self.retry.notified();
-        (self.updates)(Update::Paused { error });
+    async fn pause(&mut self, error: String, loser: Option<Color>) -> Answer {
+        let retried = self.answers.retry.notified();
+        let forfeited = self.answers.forfeit.notified();
+        (self.updates)(Update::Paused { error, loser });
         tokio::select! {
             biased;
-            () = stopped(&mut self.stop) => false,
-            () = retried => true,
+            () = stopped(&mut self.stop) => Answer::Stop,
+            () = retried => Answer::Retry,
+            () = forfeited => Answer::Forfeit,
         }
     }
 }
@@ -424,7 +484,10 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 /// Replaces the file in one step, so that closing the app never leaves half of it.
 pub(crate) fn write(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
     let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, serde_json::to_vec(value)?)?;
+    let mut file = std::fs::File::create(&temporary)?;
+    file.write_all(&serde_json::to_vec(value)?)?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(temporary, path)
 }
 
@@ -517,20 +580,23 @@ fn root(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Wakes the paused tournament; does nothing if none is paused.
-#[derive(Default)]
-pub struct Retry(Arc<Notify>);
+#[derive(Clone, Default)]
+pub struct Answers {
+    retry: Arc<Notify>,
+    forfeit: Arc<Notify>,
+}
 
 fn run(
     tournament: Tournament,
     activity: &Activity,
-    retry: &Retry,
+    answers: &Answers,
     updates: Channel<Update>,
 ) -> Result<(), String> {
     let (stopper, stop) = watch::channel(false);
     let run = Run {
         tournament,
         stop,
-        retry: retry.0.clone(),
+        answers: answers.clone(),
         updates: Arc::new(move |update| {
             let _ = updates.send(update);
         }),
@@ -547,12 +613,13 @@ fn run(
 pub async fn start_tournament(
     app: AppHandle,
     activity: State<'_, Activity>,
-    retry: State<'_, Retry>,
+    answers: State<'_, Answers>,
     config: Config,
     updates: Channel<Update>,
 ) -> Result<(), String> {
     activity.check_idle()?;
-    let rules = config.validate()?;
+    config.validate()?;
+    let rules = rules(config.variant_json.as_deref())?;
     let (asks, _human_turns) = unbounded_channel();
     // A wrong path or a missing key cannot be corrected later, so every player starts once now.
     for player in &config.players {
@@ -565,7 +632,7 @@ pub async fn start_tournament(
     run(
         Tournament::create(folder, config)?,
         &activity,
-        &retry,
+        &answers,
         updates,
     )
 }
@@ -574,18 +641,24 @@ pub async fn start_tournament(
 pub async fn continue_tournament(
     app: AppHandle,
     activity: State<'_, Activity>,
-    retry: State<'_, Retry>,
+    answers: State<'_, Answers>,
     id: String,
     updates: Channel<Update>,
 ) -> Result<(), String> {
     activity.check_idle()?;
     let tournament = Tournament::load(locate(&root(&app)?, &id)?)?;
-    run(tournament, &activity, &retry, updates)
+    run(tournament, &activity, &answers, updates)
 }
 
 #[tauri::command]
-pub fn retry_tournament(retry: State<'_, Retry>) {
-    retry.0.notify_waiters();
+pub fn retry_tournament(answers: State<'_, Answers>) {
+    answers.retry.notify_waiters();
+}
+
+/// Ends the pause with a forfeit of the player that failed; the next match follows.
+#[tauri::command]
+pub fn forfeit_match(answers: State<'_, Answers>) {
+    answers.forfeit.notify_waiters();
 }
 
 #[tauri::command]
@@ -595,7 +668,7 @@ pub async fn list_tournaments(app: AppHandle) -> Result<Vec<Listed>, String> {
 
 #[tauri::command]
 pub async fn open_tournament(app: AppHandle, id: String) -> Result<Report, String> {
-    Tournament::load(locate(&root(&app)?, &id)?)?.report()
+    Ok(Tournament::load(locate(&root(&app)?, &id)?)?.report())
 }
 
 #[tauri::command]

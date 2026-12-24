@@ -89,6 +89,9 @@ function onMessage(message: Message) {
     case "saved":
       saved.textContent = `Saved in ${message.path}`;
       break;
+    case "unsaved":
+      saved.textContent = message.message;
+      break;
     case "failed":
       if (turn) finish(message.message);
       else saved.textContent = message.message;
@@ -138,7 +141,7 @@ function show() {
   showSetup(!!resuming);
 }
 
-/** Asks who goes on with a stopped match; the board must already show its last position. */
+/** Asks who goes on with an unfinished match; the board must already show its last position. */
 export function resume(saved: SavedMatch) {
   opening = saved;
   nav.open("play");
@@ -151,6 +154,13 @@ export function initMatch() {
     if (turn) void resign(turn);
   });
   againButton.addEventListener("click", show);
+  // Reloading the window would cut the match off. Tauri's browserAcceleratorKeys misses the first page.
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "F5" || (event.ctrlKey && event.key.toLowerCase() === "r")) event.preventDefault();
+  });
+  document.addEventListener("contextmenu", (event) => {
+    if (!(event.target as HTMLElement).closest("input, textarea")) event.preventDefault();
+  });
   initSetup(start);
   nav.register("play", show);
 }
