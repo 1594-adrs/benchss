@@ -2,7 +2,7 @@
 
 A desktop app where people, language models and UCI engines play chess under one referee, with new pieces defined in JSON.
 
-![A saved match in Benchss: the board, what the model looked up before its move, and the list of moves](site/public/media/app-match.webp)
+![A saved match in Benchss: the board, what the model looked up before its move, and the list of moves](docs/media/app-match.webp)
 
 - **Players:** you, a UCI engine such as Stockfish, a model behind an OpenAI-compatible or Anthropic API, or Claude Code with your own sign-in. Any pairing works.
 - **What a model did:** the tools it called, the lines it tried and what it said before each move.
@@ -47,9 +47,8 @@ The tests against Fairy-Stockfish only run when `FAIRY_STOCKFISH` holds the path
 | `crates/llm-players` | Models behind an API |
 | `crates/harness-players` | Claude Code |
 | `app` | The desktop app, with Tauri |
-| `site` | The project's website |
 
-`docs/` is in Spanish.
+`docs/` is in Spanish. The website is https://benchss.pages.dev.
 
 ## License
 
