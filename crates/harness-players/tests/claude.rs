@@ -29,10 +29,14 @@ fn fake(mode: &str) -> PathBuf {
     let extension = std::env::consts::EXE_EXTENSION;
     let test = std::env::current_exe().unwrap();
     let built = test
-        .parent()
-        .unwrap()
-        .join("../examples/fake_claude")
-        .with_extension(extension);
+        .ancestors()
+        .map(|folder| {
+            folder
+                .join("examples/fake_claude")
+                .with_extension(extension)
+        })
+        .find(|path| path.exists())
+        .unwrap();
     let copy = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(mode)
         .with_extension(extension);

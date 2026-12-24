@@ -19,10 +19,14 @@ const VARIANT: &str = r#"{
 fn fake(mode: &str) -> PathBuf {
     let test = std::env::current_exe().unwrap();
     let built = test
-        .parent()
-        .unwrap()
-        .join("../examples/fake_engine")
-        .with_extension(std::env::consts::EXE_EXTENSION);
+        .ancestors()
+        .map(|folder| {
+            folder
+                .join("examples/fake_engine")
+                .with_extension(std::env::consts::EXE_EXTENSION)
+        })
+        .find(|path| path.exists())
+        .unwrap();
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("fake-{n}"));
