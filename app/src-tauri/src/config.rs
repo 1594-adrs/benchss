@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use benchss_arena::{Limits, Player, Seat};
-use benchss_harness_players::{ClaudeCodeConfig, ClaudeCodePlayer};
+use benchss_harness_players::{ClaudeCodeConfig, ClaudeCodePlayer, ExternalServer};
 use benchss_llm_players::{LlmConfig, LlmPlayer, Protocol};
 use benchss_rules::RuleSet;
 use benchss_uci_players::{Search, UciConfig, UciPlayer};
@@ -63,6 +63,8 @@ enum PlayerConfig {
         model: Option<String>,
         effort: Option<String>,
     },
+    /// An agent that the user runs and connects.
+    External,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -106,10 +108,16 @@ fn is_variable_name(name: &str) -> bool {
 }
 
 impl SeatConfig {
+    pub fn is_external(&self) -> bool {
+        matches!(self.player, PlayerConfig::External)
+    }
+
+    /// Builds the player. `external` is the server of an external agent, where one can play.
     pub async fn seat(
         self,
         rules: &Arc<RuleSet>,
         human_turns: &UnboundedSender<Message>,
+        external: Option<&ExternalServer>,
     ) -> Result<(Seat, Option<UnboundedSender<HumanInput>>), String> {
         let mut inputs = None;
         let player: Box<dyn Player> = match self.player {
@@ -189,6 +197,13 @@ impl SeatConfig {
                     }
                 })?;
                 Box::new(player)
+            }
+            PlayerConfig::External => {
+                let server = external.ok_or("An external agent cannot play tournaments.")?;
+                let turns = human_turns.clone();
+                Box::new(server.player(move |color| {
+                    let _ = turns.send(Message::TurnTaken { color });
+                }))
             }
         };
         let player = match self.name {

@@ -106,6 +106,7 @@ dependencies = [
  "benchss-llm-players",
  "benchss-rules",
  "benchss-uci-players",
+ "getrandom 0.4.4",
  "serde",
  "serde_json",
  "tauri",

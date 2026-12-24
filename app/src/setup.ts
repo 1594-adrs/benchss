@@ -58,6 +58,8 @@ export function showSetup(saved: SavedMatch | null) {
   variant.element.hidden = resume;
   error.textContent = "";
   if (!resume) void variant.refresh();
+  white.refresh();
+  black.refresh();
 }
 
 export function initSetup(start: (config: MatchConfig) => Promise<void>) {

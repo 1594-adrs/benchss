@@ -12,6 +12,7 @@ benchss-harness-players = { path = "../../crates/harness-players" }
 benchss-llm-players = { path = "../../crates/llm-players" }
 benchss-rules = { path = "../../crates/rules" }
 benchss-uci-players = { path = "../../crates/uci-players" }
+getrandom = "0.4"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tauri = { version = "2.13", features = [] }

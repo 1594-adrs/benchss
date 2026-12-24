@@ -88,6 +88,7 @@
           </div>
           <div class="actions" data-view="play">
             <button type="button" id="retry" class="primary" hidden>Retry turn</button>
+            <button type="button" id="copy-message" hidden>Copy message for the agent</button>
             <button type="button" id="resign">Resign</button>
             <button type="button" id="stop">Stop match</button>
             <button type="button" id="go-on">Resume match</button>
@@ -266,6 +267,7 @@
         <label><input type="radio" name="kind" value="uci"><b>Engine</b> <small>Stockfish or any UCI</small></label>
         <label><input type="radio" name="kind" value="llm"><b>Model</b> <small>Cloud or local API</small></label>
         <label><input type="radio" name="kind" value="claude_code"><b>Claude Code</b> <small>Your own session</small></label>
+        <label><input type="radio" name="kind" value="external"><b>External agent</b> <small>Any agent you connect</small></label>
       </div>
       <label class="wide own-name">Name <input name="name" maxlength="40" placeholder="Optional" spellcheck="false" autocomplete="off"></label>
       <fieldset data-kind="uci">
@@ -309,7 +311,29 @@
           </select>
         </label>
       </fieldset>
-      <fieldset data-kind="uci llm claude_code">
+      <fieldset data-kind="external">
+        <div class="agent wide">
+          <p class="agent-state" role="status"></p>
+          <label>Your agent
+            <select name="agent" class="agent-choice">
+              <option value="opencode">OpenCode</option>
+              <option value="claude_code">Claude Code</option>
+              <option value="antigravity">Antigravity</option>
+              <option value="codex">Codex</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <h3>1. Connect it, only once</h3>
+          <p class="agent-how"></p>
+          <pre class="agent-setup" tabindex="0" aria-label="Setup of the agent"></pre>
+          <button type="button" class="copy-setup">Copy setup</button>
+          <h3>2. Give it this message</h3>
+          <pre class="agent-message" tabindex="0" aria-label="Message for the agent"></pre>
+          <button type="button" class="copy-message">Copy message</button>
+          <p class="hint">It keeps its own tools, so Benchss cannot tell whether it had help.</p>
+        </div>
+      </fieldset>
+      <fieldset data-kind="uci llm claude_code external">
         <details class="more wide">
           <summary>Options and limits per turn</summary>
           <fieldset data-kind="uci">
@@ -321,11 +345,14 @@
               <button type="button" class="browse" title="Choose the Claude Code program">Browse…</button>
             </div>
           </fieldset>
+          <fieldset data-kind="external">
+            <label>Port of the connection <input class="agent-port" type="number" min="1024" max="65535"></label>
+          </fieldset>
           <fieldset data-kind="llm">
             <label class="check"><input name="keep_history" type="checkbox" checked> Keep one conversation for the whole match</label>
           </fieldset>
           <div class="limits" role="group" aria-label="Limits per turn">
-            <fieldset data-kind="llm claude_code">
+            <fieldset data-kind="llm claude_code external">
               <label>Tool calls <input name="tool_calls" type="number" min="1" required value="30"></label>
               <label>Previews <input name="simulations" type="number" min="0" required value="10"></label>
             </fieldset>

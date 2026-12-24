@@ -33,6 +33,7 @@ interface Options {
 
 const KINDS: Record<string, string> = {
   human: "Human", uci: "Engine", llm: "Model", claude_code: "Claude Code",
+  external: "External agent",
 };
 
 const section = byId("game");
@@ -54,6 +55,8 @@ let steps: Step[] = [];
 let shown = 0;
 /** The turn in progress and what its player has said and done so far. */
 let turn: Color | null = null;
+/** An external agent has not received its turn yet, so its time does not count. */
+let untaken = false;
 let open: MatchEvent[] = [];
 /** A model plays, so there is reasoning to read. */
 let talks = false;
@@ -71,7 +74,7 @@ let head = { title: "", detail: "" };
 let asked: { legal: string[]; answer: (mv: string) => void } | null = null;
 let buttons: HTMLButtonElement[] = [];
 
-const isModel = (kind: string) => kind === "llm" || kind === "claude_code";
+const isModel = (kind: string) => kind === "llm" || kind === "claude_code" || kind === "external";
 const atEnd = () => shown >= steps.length - 1;
 const isHuman = (color: Color) => options.seats?.[color].player.kind === "human";
 const hasHuman = () => isHuman("White") || isHuman("Black");
@@ -275,6 +278,26 @@ function beginTurn(color: Color) {
   calls = 0;
   previews = 0;
   fail("");
+  untaken = options.seats?.[color].player.kind === "external";
+  if (untaken) {
+    timeBar.hidden = true;
+    players.stopClock();
+  } else {
+    startTime(color);
+  }
+  tellTurn();
+  drawNotes();
+}
+
+/** Starts the clock of an external agent, which has just received its turn. */
+export function takeTurn(color: Color) {
+  if (turn !== color || !untaken) return;
+  untaken = false;
+  startTime(color);
+  tellTurn();
+}
+
+function startTime(color: Color) {
   const limits = options.seats?.[color].limits;
   players.startClock(color, limits?.turn_seconds ?? null);
   const seconds = isHuman(color) ? null : limits?.turn_seconds;
@@ -285,8 +308,6 @@ function beginTurn(color: Color) {
     const easing = matchMedia("(prefers-reduced-motion: reduce)").matches ? "steps(10)" : "linear";
     fill.animate({ transform: ["scaleX(0)", "scaleX(1)"] }, { duration: seconds * 1000, easing, fill: "both" });
   }
-  tellTurn();
-  drawNotes();
 }
 
 function tellTurn() {
@@ -297,6 +318,8 @@ function tellTurn() {
     head = { title: `${turn} to move`, detail: check ? `${turn} is in check.` : "" };
   } else if (isHuman(turn)) {
     head = { title: "Your turn", detail: check ? "You are in check." : "" };
+  } else if (untaken) {
+    head = { title: `Waiting for ${nameOf(turn)}`, detail: "Its time starts when it asks for the turn." };
   } else {
     const counted = seat && isModel(seat.player.kind);
     head = {

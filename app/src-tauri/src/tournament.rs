@@ -51,11 +51,14 @@ impl Config {
                 return Err(format!("Two players are called {name}. Names must differ."));
             }
             let seat = serde_json::to_value(seat).map_err(|error| error.to_string())?;
-            if seat["player"]["kind"] == "human" {
-                return Err(format!(
-                    "{name} is human. Tournaments are for automatic players."
-                ));
-            }
+            let kind = match seat["player"]["kind"].as_str() {
+                Some("human") => "human",
+                Some("external") => "an external agent",
+                _ => continue,
+            };
+            return Err(format!(
+                "{name} is {kind}. Tournaments are for automatic players."
+            ));
         }
         match &self.variant_json {
             Some(json) => RuleSet::from_saved_json(json).map_err(|error| error.to_string()),
@@ -297,7 +300,7 @@ impl Entrant {
         rules: &Arc<RuleSet>,
         asks: &UnboundedSender<Message>,
     ) -> Result<Seat, String> {
-        let seat = self.seat.clone().seat(rules, asks).await;
+        let seat = self.seat.clone().seat(rules, asks, None).await;
         let (seat, _) = seat.map_err(|error| format!("{} could not start: {error}", self.name))?;
         Ok(seat)
     }

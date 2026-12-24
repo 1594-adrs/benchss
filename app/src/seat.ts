@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { agentGuide } from "./agent";
 import type { SeatConfig } from "./api";
 import { byId } from "./dom";
 
@@ -51,11 +52,14 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
     for (const radio of kinds) radio.checked = radio.value === kind;
   };
   if (!human) {
-    kinds[0]?.closest("label")?.remove();
+    for (const radio of kinds) {
+      if (radio.value === "human" || radio.value === "external") radio.closest("label")?.remove();
+    }
     element.querySelector(".own-name")?.remove();
     choose("uci");
   }
   let keyChosen = false;
+  const guide = agentGuide(element, () => chosenKind() === "external" && !element.closest("[hidden]"));
 
   function refresh() {
     // A key pasted instead of a name must not stay in a hidden field, which is remembered.
@@ -66,6 +70,7 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
       part.hidden = !used;
       part.disabled = !used;
     }
+    guide();
   }
 
   function read(): SeatConfig {

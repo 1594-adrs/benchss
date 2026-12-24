@@ -15,6 +15,7 @@ use tokio::sync::watch;
 
 use crate::activity::Activity;
 use crate::config::{MatchConfig, SeatConfig, rules};
+use crate::external;
 use crate::human::HumanInput;
 use crate::library::{self, SavedMatch};
 use crate::tournament::write;
@@ -30,6 +31,10 @@ pub enum Message {
     YourTurn {
         color: Color,
         legal: Vec<String>,
+    },
+    /// An external agent has received its turn, so its clock starts.
+    TurnTaken {
+        color: Color,
     },
     Saved {
         path: PathBuf,
@@ -197,14 +202,32 @@ async fn launch(
 ) -> Result<(), String> {
     let activity = app.state::<Activity>();
     activity.check_idle()?;
+    if white.is_external() && black.is_external() {
+        return Err("Only one external agent can play in a match.".into());
+    }
+    let agent = if white.is_external() || black.is_external() {
+        Some(external::server(app).await?)
+    } else {
+        None
+    };
     let folder = library::folder(app)?;
+    let told = agent.clone();
     let sink: Sink = Box::new(move |message| {
+        if let (
+            Some(agent),
+            Message::Event {
+                event: Event::Ended { result },
+            },
+        ) = (&told, &message)
+        {
+            agent.finish(result);
+        }
         let _ = messages.send(message);
     });
     let (human_turns, asks) = unbounded_channel();
     let seats = json!({ "white": &white, "black": &black });
     let seat = async |name: &str, seat: SeatConfig| {
-        let seat = seat.seat(rules, &human_turns).await;
+        let seat = seat.seat(rules, &human_turns, agent.as_ref()).await;
         seat.map_err(|error| format!("{name}: {error}"))
     };
     let (white_seat, white) = seat("White", white).await?;
