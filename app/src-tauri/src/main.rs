@@ -25,7 +25,7 @@ fn main() {
         .manage(tournament::Answers::default())
         .manage(Pause::default())
         .invoke_handler(tauri::generate_handler![
-            config::pick_engine,
+            config::pick_program,
             session::check_variant,
             session::notation,
             session::start_match,

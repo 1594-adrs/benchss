@@ -287,6 +287,16 @@ impl Turn<'_> {
         });
     }
 
+    /// Publishes that the player's service failed with `error` and that it asks again after
+    /// `wait`. The wait still counts against the player unless it is given back.
+    pub fn retrying(&mut self, error: &str, wait: Duration) {
+        self.recorder.emit(Event::Retrying {
+            color: self.color,
+            error: error.to_owned(),
+            ms: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+        });
+    }
+
     /// The game, including the move of this turn once played.
     pub fn game(&self) -> &Game {
         self.game

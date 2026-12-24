@@ -57,6 +57,9 @@ enum PlayerConfig {
         keep_history: bool,
     },
     ClaudeCode {
+        /// `None` finds it in the PATH.
+        #[serde(default)]
+        path: Option<PathBuf>,
         model: Option<String>,
         effort: Option<String>,
     },
@@ -85,14 +88,10 @@ pub fn rules(variant_json: Option<&str>) -> Result<Arc<RuleSet>, String> {
     }
 }
 
-/// Asks for the program of an engine; `None` if the user cancels.
+/// Asks for the program of a player; `None` if the user cancels.
 #[tauri::command(async)]
-pub fn pick_engine(window: Window) -> Option<PathBuf> {
-    let mut dialog = window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .set_title("Choose a chess engine");
+pub fn pick_program(window: Window, title: &str) -> Option<PathBuf> {
+    let mut dialog = window.dialog().file().set_parent(&window).set_title(title);
     if cfg!(windows) {
         dialog = dialog
             .add_filter("Programs", &["exe", "bat", "cmd"])
@@ -170,13 +169,26 @@ impl SeatConfig {
                 let player = LlmPlayer::new(config, rules.clone());
                 Box::new(player.map_err(|error| error.to_string())?)
             }
-            PlayerConfig::ClaudeCode { model, effort } => {
+            PlayerConfig::ClaudeCode {
+                path,
+                model,
+                effort,
+            } => {
+                let given = path.is_some();
                 let config = ClaudeCodeConfig {
-                    path: "claude".into(),
+                    path: path.unwrap_or_else(|| "claude".into()),
                     model,
                     effort,
                 };
-                Box::new(ClaudeCodePlayer::new(config, rules.clone()))
+                let player = ClaudeCodePlayer::new(config, rules.clone());
+                player.check().map_err(|error| {
+                    if given {
+                        format!("That Claude Code file cannot be used: {error}")
+                    } else {
+                        "Claude Code was not found. Install it, or choose its file under Options and limits per turn.".into()
+                    }
+                })?;
+                Box::new(player)
             }
         };
         let player = match self.name {

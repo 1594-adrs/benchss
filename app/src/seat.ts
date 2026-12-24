@@ -105,7 +105,7 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
       case "claude_code":
         return {
           ...name,
-          player: { kind, model: optional("claude_model"), effort: optional("effort") },
+          player: { kind, path: optional("claude_path"), model: optional("claude_model"), effort: optional("effort") },
           limits,
         };
       default:
@@ -126,7 +126,11 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
       (field("keep_history") as HTMLInputElement).checked = !!keep_history;
       keyChosen = true;
     }
-    if (kind === "claude_code") values.claude_model = model;
+    if (kind === "claude_code") {
+      values.claude_model = model;
+      values.claude_path = values.path;
+      delete values.path;
+    }
     if (kind !== "human") Object.assign(values, limits);
     for (const [key, value] of Object.entries(values)) {
       const input: Field | null = field(key);
@@ -136,13 +140,15 @@ export function seatForm(prefix: string, title: string, { human = true } = {}): 
     refresh();
   }
 
-  const path = field("path");
-  element.querySelector(".browse")?.addEventListener("click", async () => {
-    const picked = await invoke<string | null>("pick_engine");
-    if (!picked) return;
-    path.value = picked;
-    path.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  for (const button of element.querySelectorAll<HTMLButtonElement>(".browse")) {
+    const path = button.closest(".pick")?.querySelector("input") as HTMLInputElement;
+    button.addEventListener("click", async () => {
+      const picked = await invoke<string | null>("pick_program", { title: button.title });
+      if (!picked) return;
+      path.value = picked;
+      path.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
 
   element.addEventListener("change", ({ target }) => {
     if (kinds.includes(target as HTMLInputElement)) refresh();

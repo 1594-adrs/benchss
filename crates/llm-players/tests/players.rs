@@ -606,6 +606,19 @@ async fn busy_servers_are_retried() {
     let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
     assert_eq!(record.result(), Some(&no_move(Color::Black)));
     assert!(started.elapsed().as_millis() < 900);
+    let retrying = Event::Retrying {
+        color: Color::White,
+        error: "429 Too Many Requests: busy".into(),
+        ms: 0,
+    };
+    assert!(record.events.contains(&retrying));
+
+    let overloaded = (529, "retry-after: 0\r\n", json!({ "error": "busy" }));
+    let server = serve(vec![overloaded, claude_move("e2e4")]).await;
+    let record = play(config(Protocol::Anthropic, &server.url), &[]).await;
+    let told =
+        |event: &Event| matches!(event, Event::Retrying { error, .. } if error == "529: busy");
+    assert!(record.events.iter().any(told));
 
     let server = serve((0..6).map(|_| busy("retry-after: 0\r\n")).collect()).await;
     let record = play(config(Protocol::Anthropic, &server.url), &[]).await;

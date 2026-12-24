@@ -65,6 +65,8 @@ let playing = false;
 let following = false;
 let shownAt = 0;
 let timer = 0;
+/** Brings the title back once a player asks its service again. */
+let waiting = 0;
 let head = { title: "", detail: "" };
 let asked: { legal: string[]; answer: (mv: string) => void } | null = null;
 let buttons: HTMLButtonElement[] = [];
@@ -284,6 +286,12 @@ function addNote(event: MatchEvent) {
     calls += 1;
     if (event.ToolCalled.name === "simulate") previews += 1;
     tellTurn();
+  }
+  if ("Retrying" in event && options.tellTurns) {
+    const { color, ms } = event.Retrying;
+    say(`${nameOf(color)} is waiting for its service`, `The last request failed. Trying again in ${players.duration(ms)}.`);
+    clearTimeout(waiting);
+    waiting = setTimeout(tellTurn, ms);
   }
   if (!showsOpenTurn()) return;
   if (thinking.dataset.turn !== "open") {

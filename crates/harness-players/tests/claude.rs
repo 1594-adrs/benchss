@@ -149,6 +149,33 @@ async fn words_that_arrive_after_their_move_are_kept() {
 }
 
 #[tokio::test]
+async fn its_retries_are_told() {
+    let record = play(fake("retries")).await;
+    assert!(record.events.contains(&Event::Retrying {
+        color: Color::White,
+        error: "429 rate limit".into(),
+        ms: 512,
+    }));
+    assert_eq!(record.result().unwrap().winner(), Some(Color::White));
+}
+
+#[test]
+fn a_program_that_cannot_play_fails_the_check() {
+    let check = |path: PathBuf| {
+        let config = ClaudeCodeConfig {
+            path,
+            model: None,
+            effort: None,
+        };
+        ClaudeCodePlayer::new(config, RuleSet::standard()).check()
+    };
+    assert!(check(fake("checks")).is_ok());
+    assert!(check("no-such-program".into()).is_err());
+    let script = check("claude.CMD".into()).unwrap_err();
+    assert!(script.to_string().contains("choose claude.exe"));
+}
+
+#[tokio::test]
 async fn turns_without_a_move_are_lost() {
     let record = play(fake("talks")).await;
     assert_eq!(said(&record), ["I resign."]);

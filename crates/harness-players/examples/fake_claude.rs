@@ -87,6 +87,15 @@ fn main() {
             mcp.call("move", json!({ "move": "e2e4" }));
             std::thread::sleep(Duration::from_secs(60));
         }
+        "retries" => {
+            println!(
+                "{}",
+                json!({ "type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10,
+                    "retry_delay_ms": 512, "error_status": 429, "error": "rate_limit" })
+            );
+            mcp.call("move", json!({ "move": "e2e4" }));
+            std::thread::sleep(Duration::from_secs(60));
+        }
         "talks" => say("I resign."),
         "fails" => {
             println!(

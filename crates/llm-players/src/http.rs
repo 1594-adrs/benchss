@@ -92,6 +92,7 @@ impl Http {
                 done => return done.map_err(|failure| failure.error),
             };
             let wait = failure.wait.unwrap_or(Duration::from_secs(1 << retry));
+            turn.retrying(failure.error.message(), wait);
             turn.give_back(turn.spent().saturating_sub(spent) + wait);
             sleep(wait).await;
             spent = turn.spent();
@@ -135,7 +136,10 @@ impl Http {
             });
         }
         let text = String::from_utf8_lossy(&bytes);
-        let error = format!("{status}: {}", server_message(&text));
+        let reason = status
+            .canonical_reason()
+            .map_or(String::new(), |reason| format!(" {reason}"));
+        let error = format!("{}{reason}: {}", status.as_u16(), server_message(&text));
         Err(Failure {
             error: if is_context_full(status, &text) {
                 Failed::ContextFull(self.printable(&error))

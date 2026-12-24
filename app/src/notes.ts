@@ -1,5 +1,6 @@
 import { type MatchEvent, writeMoves } from "./api";
 import { make } from "./dom";
+import { duration } from "./players";
 
 /** The depth and score of an engine's `info` line, in pawns; empty for any other text. */
 export function engineScore(text: string): string {
@@ -38,6 +39,10 @@ export function note(event: MatchEvent, variant: string, fen: string): HTMLEleme
     return text ? make("p", "said", engineScore(text) || text) : null;
   }
   if ("Paused" in event) return make("p", "paused", `Paused: ${event.Paused.error}`);
+  if ("Retrying" in event) {
+    const { error, ms } = event.Retrying;
+    return make("p", "retrying", `Request failed (${error}). Next try after ${duration(ms)}.`);
+  }
   if ("Resumed" in event) {
     const { white, black } = event.Resumed;
     return make("p", "resumed", `Resumed with ${white} as White and ${black} as Black`);

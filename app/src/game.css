@@ -28,7 +28,7 @@
 .by { margin: 0.1rem 0 0.75rem; font-size: 0.9rem; color: var(--faded); overflow-wrap: anywhere; }
 .said { max-width: 62ch; margin: 0 0 0.75rem; font-family: var(--reading); font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 .said.lead, [data-turn="open"] .said, .by + .said { font-size: 1.1rem; }
-.call, .paused:is(p), .resumed { margin: 0; padding: 0.2rem 0 0.2rem 0.85rem; font-size: 0.9rem; color: var(--faded); border-left: 2px solid var(--rule); overflow-wrap: anywhere; }
+.call, .paused:is(p), .resumed, .retrying { margin: 0; padding: 0.2rem 0 0.2rem 0.85rem; font-size: 0.9rem; color: var(--faded); border-left: 2px solid var(--rule); overflow-wrap: anywhere; }
 .call summary:hover { color: var(--ink); }
 .call + .said { margin-top: 0.75rem; }
 .said + .call { margin-top: -0.1rem; }

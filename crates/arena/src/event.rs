@@ -43,6 +43,15 @@ pub enum Event {
         /// The message.
         text: String,
     },
+    /// The service behind a player failed, and the player will ask again.
+    Retrying {
+        /// The waiting player.
+        color: Color,
+        /// What the service answered.
+        error: String,
+        /// Milliseconds until the next attempt.
+        ms: u64,
+    },
     /// A move was played.
     Moved {
         /// The moving player.

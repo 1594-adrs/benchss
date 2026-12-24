@@ -26,7 +26,9 @@ fn llm(key_variable: Option<&str>) -> Value {
 async fn players_are_built_from_their_configuration() {
     let (asks, _receiver) = unbounded_channel();
     let rules = rules(None).unwrap();
-    let claude = json!({ "kind": "claude_code", "model": "haiku", "effort": null });
+    let program = std::env::current_exe().unwrap();
+    let claude =
+        json!({ "kind": "claude_code", "path": program, "model": "haiku", "effort": null });
     let config = config(llm(None), claude);
     let (white, inputs) = config.white.seat(&rules, &asks).await.unwrap();
     assert_eq!(white.player.name(), "m");
@@ -45,6 +47,10 @@ async fn every_protocol_and_search_is_understood() {
         let config = config(player, json!({ "kind": "human" }));
         assert!(config.white.seat(&rules, &asks).await.is_ok());
     }
+    let saved_before_the_path = json!({ "kind": "claude_code", "model": null, "effort": null });
+    assert!(
+        serde_json::from_value::<crate::config::SeatConfig>(seat(saved_before_the_path)).is_ok()
+    );
     for search in ["milliseconds", "depth", "nodes"] {
         let engine = json!({ "kind": "uci", "path": "x", "options": [], "search": { search: 5 } });
         assert!(serde_json::from_value::<crate::config::SeatConfig>(seat(engine)).is_ok());
@@ -55,6 +61,15 @@ async fn every_protocol_and_search_is_understood() {
 async fn bad_configurations_explain_themselves() {
     let (asks, _receiver) = unbounded_channel();
     let rules = rules(None).unwrap();
+    let claude =
+        json!({ "kind": "claude_code", "path": "no-such-program", "model": null, "effort": null });
+    let error = config(claude, json!({ "kind": "human" }))
+        .white
+        .seat(&rules, &asks)
+        .await
+        .err()
+        .unwrap();
+    assert!(error.starts_with("That Claude Code file cannot be used: "));
     let engine = json!({
         "kind": "uci", "path": "no-such-engine", "options": [["Hash", "16"]], "search": { "depth": 1 }
     });

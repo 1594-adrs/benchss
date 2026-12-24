@@ -271,7 +271,7 @@
       <fieldset data-kind="uci">
         <div class="wide pick">
           <label>Engine file <input name="path" required placeholder="C:\engines\stockfish.exe" spellcheck="false"></label>
-          <button type="button" class="browse">Browse…</button>
+          <button type="button" class="browse" title="Choose a chess engine">Browse…</button>
         </div>
         <label>Search by
           <select name="search">
@@ -314,6 +314,12 @@
           <summary>Options and limits per turn</summary>
           <fieldset data-kind="uci">
             <label>Engine options, one per line <textarea name="options" rows="2" placeholder="Skill Level = 5" spellcheck="false"></textarea></label>
+          </fieldset>
+          <fieldset data-kind="claude_code">
+            <div class="wide pick">
+              <label>Claude Code file <input name="claude_path" placeholder="Found by itself" spellcheck="false"></label>
+              <button type="button" class="browse" title="Choose the Claude Code program">Browse…</button>
+            </div>
           </fieldset>
           <fieldset data-kind="llm">
             <label class="check"><input name="keep_history" type="checkbox" checked> Keep one conversation for the whole match</label>

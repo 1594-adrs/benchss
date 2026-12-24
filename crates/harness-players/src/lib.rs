@@ -24,6 +24,8 @@ use crate::mcp::Server;
 const SETTLE_TIME: Duration = Duration::from_millis(100);
 const MAX_LINE: usize = 16 * 1024 * 1024;
 const MAX_COMPLAINT: u64 = 64 * 1024;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// How to run Claude Code.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +60,31 @@ impl ClaudeCodePlayer {
         }
     }
 
+    /// Checks that the program can start, without playing or spending quota.
+    pub fn check(&self) -> io::Result<()> {
+        let path = &self.config.path;
+        let script =
+            |ext: &std::ffi::OsStr| ["cmd", "bat"].iter().any(|s| ext.eq_ignore_ascii_case(s));
+        // Windows scripts cannot receive arguments with line breaks, and the prompt has them.
+        if path.extension().is_some_and(script) {
+            return Err(io::Error::other(
+                "it is a script; choose claude.exe, which npm keeps in node_modules\\@anthropic-ai\\claude-code\\bin",
+            ));
+        }
+        let mut command = std::process::Command::new(path);
+        command
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+        let mut process = command.spawn()?;
+        let _ = process.kill();
+        let _ = process.wait();
+        Ok(())
+    }
+
     fn command(&self, intro: &str, server: &Server) -> Command {
         let mut command = Command::new(&self.config.path);
         command
@@ -81,10 +108,7 @@ impl ClaudeCodePlayer {
             command.args(["--effort", effort]);
         }
         #[cfg(windows)]
-        {
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
+        command.creation_flags(CREATE_NO_WINDOW);
         command
     }
 
@@ -189,6 +213,18 @@ fn read_output(line: &[u8], turn: &mut Turn<'_>, failure: &mut Option<String>) {
     if event["type"] == "result" && event["is_error"] == true {
         let reason = event["result"].as_str().unwrap_or("unknown error");
         *failure = Some(reason.to_owned());
+    }
+    if event["subtype"] == "api_retry" {
+        let kind = event["error"]
+            .as_str()
+            .unwrap_or("unknown")
+            .replace('_', " ");
+        let error = match event["error_status"].as_u64() {
+            Some(status) => format!("{status} {kind}"),
+            None => kind,
+        };
+        let wait = event["retry_delay_ms"].as_u64().unwrap_or_default();
+        turn.retrying(&error, Duration::from_millis(wait));
     }
     if event["type"] != "assistant" {
         return;

@@ -83,6 +83,15 @@ enum Failed {
     Turn(PlayerError),
 }
 
+impl Failed {
+    fn message(&self) -> &str {
+        match self {
+            Failed::ContextFull(message) => message,
+            Failed::Turn(error) => &error.message,
+        }
+    }
+}
+
 impl From<Failed> for PlayerError {
     fn from(failed: Failed) -> PlayerError {
         match failed {
