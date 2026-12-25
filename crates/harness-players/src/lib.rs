@@ -28,6 +28,8 @@ pub use external::{ExternalPlayer, ExternalServer};
 const SETTLE_TIME: Duration = Duration::from_millis(100);
 const MAX_LINE: usize = 16 * 1024 * 1024;
 const MAX_COMPLAINT: u64 = 64 * 1024;
+/// The most time given back in a turn for waits on a busy service, as in llm-players.
+const MAX_WAITS: Duration = Duration::from_secs(240);
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -146,11 +148,12 @@ impl ClaudeCodePlayer {
             line: Vec::new(),
         };
         let mut failure = None;
+        let mut waits_left = MAX_WAITS;
         while !turn.over() {
             tokio::select! {
                 biased;
                 line = lines.next() => match line {
-                    Ok(Some(line)) => read_output(&line, turn, &mut failure),
+                    Ok(Some(line)) => read_output(&line, turn, &mut failure, &mut waits_left),
                     Err(error) => {
                         return Err(PlayerError::technical(format!("Claude Code failed: {error}")));
                     }
@@ -169,7 +172,7 @@ impl ClaudeCodePlayer {
                 request = server.next() => {
                     // Output and requests travel apart: words said before a call can arrive after it.
                     while let Ok(Ok(Some(line))) = timeout(SETTLE_TIME, lines.next()).await {
-                        read_output(&line, turn, &mut failure);
+                        read_output(&line, turn, &mut failure, &mut waits_left);
                     }
                     request.answer(turn);
                 }
@@ -212,7 +215,12 @@ impl Lines {
     }
 }
 
-fn read_output(line: &[u8], turn: &mut Turn<'_>, failure: &mut Option<String>) {
+fn read_output(
+    line: &[u8],
+    turn: &mut Turn<'_>,
+    failure: &mut Option<String>,
+    waits_left: &mut Duration,
+) {
     let event: Value = serde_json::from_slice(line).unwrap_or_default();
     if event["type"] == "result" && event["is_error"] == true {
         let reason = event["result"].as_str().unwrap_or("unknown error");
@@ -227,8 +235,11 @@ fn read_output(line: &[u8], turn: &mut Turn<'_>, failure: &mut Option<String>) {
             Some(status) => format!("{status} {kind}"),
             None => kind,
         };
-        let wait = event["retry_delay_ms"].as_u64().unwrap_or_default();
-        turn.retrying(&error, Duration::from_millis(wait));
+        let wait = Duration::from_millis(event["retry_delay_ms"].as_u64().unwrap_or_default());
+        turn.retrying(&error, wait);
+        let given_back = wait.min(*waits_left);
+        *waits_left -= given_back;
+        turn.give_back(given_back);
     }
     if event["type"] != "assistant" {
         return;

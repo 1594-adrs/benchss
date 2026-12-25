@@ -43,6 +43,13 @@ Build the app first: the workspace needs its web files.
 cargo test --workspace --release
 ```
 
+The tests of the window need Chrome, and also the app built:
+
+```
+cd app
+npm test
+```
+
 The tests against Fairy-Stockfish only run when `FAIRY_STOCKFISH` holds the path of its executable.
 
 ## Code

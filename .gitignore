@@ -2,4 +2,5 @@
 /.tools
 /app/node_modules
 /app/dist
+/app/test-results
 /app/src-tauri/gen

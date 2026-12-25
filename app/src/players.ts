@@ -23,6 +23,8 @@ let limit: number | null = null;
 let start = 0;
 /** Until then the clock stands still. */
 let heldUntil = 0;
+/** When the request in progress was sent. */
+let asked = 0;
 
 export const other = (color: Color): Color => (color === "White" ? "Black" : "White");
 
@@ -100,15 +102,26 @@ export function showGame(both: Record<Color, Side>, fen: string, isLast: boolean
 export function startClock(color: Color, seconds: number | null) {
   running = color;
   limit = seconds;
-  start = performance.now();
+  start = asked = performance.now();
   heldUntil = 0;
   render();
 }
 
-/** Stops the clock for a wait that does not count against the player. */
-export function holdClock(ms: number) {
-  heldUntil = performance.now() + ms;
-  start += ms;
+/** The service of the player has answered, so what comes next is another request. */
+export function answered() {
+  asked = performance.now();
+}
+
+/**
+ * Stops the clock for a wait that does not count against the player. With `request`, the one that
+ * has just failed does not count either. Returns the milliseconds already shown that are taken back.
+ */
+export function holdClock(ms: number, request: boolean): number {
+  const now = performance.now();
+  const back = request ? now - asked : 0;
+  start += back + ms;
+  heldUntil = asked = now + ms;
+  return back;
 }
 
 export function stopClock() {
