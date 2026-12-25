@@ -11,7 +11,8 @@ use crate::{Failed, LlmError, Protocol};
 
 const RETRIES: u32 = 4;
 const MAX_WAIT: Duration = Duration::from_secs(60);
-const REQUEST_TIME: Duration = Duration::from_secs(600);
+/// Long enough for a reply of `MAX_TOKENS`, which arrives all at once.
+const REQUEST_TIME: Duration = Duration::from_secs(1800);
 const ERROR_CHARS: usize = 300;
 const MAX_REPLY: usize = 16 * 1024 * 1024;
 /// How long before the turn runs out a retry gives up, so that the server's failure arrives first.

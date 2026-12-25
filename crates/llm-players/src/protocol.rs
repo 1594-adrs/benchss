@@ -3,7 +3,8 @@ use serde_json::{Map, Value, json};
 
 use crate::{Call, Failed, Protocol, Reply};
 
-const MAX_TOKENS: u32 = 16_000;
+/// The API demands a limit, and reasoning counts towards it. Some models accept no more than this.
+const MAX_TOKENS: u32 = 64_000;
 const TEXT_COMMANDS: &str =
     "You have no tool calling. End every reply with one line holding one command:
 board
