@@ -310,7 +310,15 @@ impl Shared {
             reply,
         };
         let _ = self.calls.send(call).await;
-        answer.await.unwrap_or_else(|_| NOT_YOUR_TURN.to_owned())
+        let mut phase = self.phase.subscribe();
+        tokio::select! {
+            biased;
+            answer = answer => answer.unwrap_or_else(|_| NOT_YOUR_TURN.to_owned()),
+            // A call that arrives as the turn ends stays in the inbox, where nobody reads it.
+            _ = phase.wait_for(|phase| !matches!(phase, Phase::Turn { .. })) => {
+                NOT_YOUR_TURN.to_owned()
+            }
+        }
     }
 }
 

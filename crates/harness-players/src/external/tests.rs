@@ -183,6 +183,23 @@ async fn acts_only_on_a_turn_it_has_received() {
 }
 
 #[tokio::test]
+async fn a_call_left_over_when_the_turn_ends_is_answered() {
+    let server = server(5000, 5000).await;
+    let turn = Phase::Turn {
+        text: String::new(),
+        heard: true,
+    };
+    server.shared.phase.send_replace(turn);
+    let shared = server.shared.clone();
+    let left = tokio::spawn(async move { shared.call("board", &json!({})).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!left.is_finished());
+    server.finish(&MatchResult::Stopped);
+    let answer = timeout(Duration::from_secs(5), left).await;
+    assert_eq!(answer.unwrap().unwrap(), NOT_YOUR_TURN);
+}
+
+#[tokio::test]
 async fn time_counts_from_the_moment_it_receives_the_turn() {
     let server = server(5000, 5000).await;
     let limits = Limits {
