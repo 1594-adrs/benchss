@@ -30,10 +30,10 @@ async fn players_are_built_from_their_configuration() {
     let claude =
         json!({ "kind": "claude_code", "path": program, "model": "haiku", "effort": null });
     let config = config(llm(None), claude);
-    let (white, inputs) = config.white.seat(&rules, &asks).await.unwrap();
+    let (white, inputs) = config.white.seat(&rules, &asks, None).await.unwrap();
     assert_eq!(white.player.name(), "m");
     assert!(inputs.is_none());
-    let (black, _) = config.black.seat(&rules, &asks).await.unwrap();
+    let (black, _) = config.black.seat(&rules, &asks, None).await.unwrap();
     assert_eq!(black.player.name(), "Claude Code (haiku)");
 }
 
@@ -45,7 +45,7 @@ async fn every_protocol_and_search_is_understood() {
         let mut player = llm(Some("CARGO_PKG_NAME"));
         player["protocol"] = json!(protocol);
         let config = config(player, json!({ "kind": "human" }));
-        assert!(config.white.seat(&rules, &asks).await.is_ok());
+        assert!(config.white.seat(&rules, &asks, None).await.is_ok());
     }
     let saved_before_the_path = json!({ "kind": "claude_code", "model": null, "effort": null });
     assert!(
@@ -65,7 +65,7 @@ async fn bad_configurations_explain_themselves() {
         json!({ "kind": "claude_code", "path": "no-such-program", "model": null, "effort": null });
     let error = config(claude, json!({ "kind": "human" }))
         .white
-        .seat(&rules, &asks)
+        .seat(&rules, &asks, None)
         .await
         .err()
         .unwrap();
@@ -74,21 +74,21 @@ async fn bad_configurations_explain_themselves() {
         "kind": "uci", "path": "no-such-engine", "options": [["Hash", "16"]], "search": { "depth": 1 }
     });
     let config = config(llm(Some("gsk_a_key_shaped_like_a_name")), engine);
-    let error = config.white.seat(&rules, &asks).await.err().unwrap();
+    let error = config.white.seat(&rules, &asks, None).await.err().unwrap();
     assert!(error.starts_with("The environment variable for the key is not set"));
     assert!(!error.contains("gsk_"), "{error}");
-    let error = config.black.seat(&rules, &asks).await.err().unwrap();
+    let error = config.black.seat(&rules, &asks, None).await.err().unwrap();
     assert!(error.starts_with("cannot run the engine: "));
     for pasted in ["sk-ant-api03-secret", "a b", "", "1A", "Ñ", "A=B"] {
         let config = self::config(llm(Some(pasted)), json!({ "kind": "human" }));
-        let error = config.white.seat(&rules, &asks).await.err().unwrap();
+        let error = config.white.seat(&rules, &asks, None).await.err().unwrap();
         assert!(error.starts_with("Write the name of the environment variable"));
         assert!(pasted.is_empty() || !error.contains(pasted), "{error}");
     }
     let mut remote = llm(Some("CARGO_PKG_NAME"));
     remote["base_url"] = json!("http://api.example.com/v1");
     let config = self::config(remote, json!({ "kind": "human" }));
-    let error = config.white.seat(&rules, &asks).await.err().unwrap();
+    let error = config.white.seat(&rules, &asks, None).await.err().unwrap();
     assert!(error.contains("must start with https://"), "{error}");
     assert!(check_variant(Some("{}".into()), false).is_err());
 }
@@ -141,8 +141,8 @@ async fn humans_play_correct_mistakes_and_resign() {
     config["black"]["name"] = json!(" ");
     let config: MatchConfig = serde_json::from_value(config).unwrap();
     let seats = json!({ "white": &config.white, "black": &config.black });
-    let (white, white_inputs) = config.white.seat(&rules, &asks).await.unwrap();
-    let (black, black_inputs) = config.black.seat(&rules, &asks).await.unwrap();
+    let (white, white_inputs) = config.white.seat(&rules, &asks, None).await.unwrap();
+    let (black, black_inputs) = config.black.seat(&rules, &asks, None).await.unwrap();
     assert_eq!([white.player.name(), black.player.name()], ["Ada", "Human"]);
     let game = Match::new(rules.start(), white, black);
     let folder = std::env::temp_dir().join(format!("benchss-app-{}", std::process::id()));
@@ -171,6 +171,7 @@ async fn humans_play_correct_mistakes_and_resign() {
             Message::Saved { path } => break path,
             Message::Event { event } => last_event = Some(event),
             Message::Unsaved { message } | Message::Failed { message } => panic!("{message}"),
+            Message::TurnTaken { .. } => {}
         }
     };
     running.await.unwrap();
@@ -200,8 +201,8 @@ async fn a_stopped_match_goes_on_in_a_new_file() {
         let sink: Sink = Box::new(move |message| sender.send(message).unwrap());
         let human = json!({ "kind": "human" });
         let config = config(human.clone(), human);
-        let (white, white_inputs) = config.white.seat(&rules, &asks).await.unwrap();
-        let (black, black_inputs) = config.black.seat(&rules, &asks).await.unwrap();
+        let (white, white_inputs) = config.white.seat(&rules, &asks, None).await.unwrap();
+        let (black, black_inputs) = config.black.seat(&rules, &asks, None).await.unwrap();
         let game = match files.first() {
             Some(path) => {
                 let file = path.file_name().unwrap().to_str().unwrap();
@@ -229,6 +230,7 @@ async fn a_stopped_match_goes_on_in_a_new_file() {
                 Message::Saved { path } => break path,
                 Message::Event { .. } => {}
                 Message::Unsaved { message } | Message::Failed { message } => panic!("{message}"),
+                Message::TurnTaken { .. } => {}
             }
         });
         running.await.unwrap();
@@ -256,8 +258,8 @@ async fn waiting_match(
     let rules = rules(None).unwrap();
     let human = json!({ "kind": "human" });
     let config = config(human.clone(), human);
-    let (white, white_inputs) = config.white.seat(&rules, &asks).await.unwrap();
-    let (black, black_inputs) = config.black.seat(&rules, &asks).await.unwrap();
+    let (white, white_inputs) = config.white.seat(&rules, &asks, None).await.unwrap();
+    let (black, black_inputs) = config.black.seat(&rules, &asks, None).await.unwrap();
     let game = match record {
         Some(record) => Match::resume(record, white, black).unwrap(),
         None => Match::new(rules.start(), white, black),

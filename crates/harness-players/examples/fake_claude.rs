@@ -17,7 +17,7 @@ impl Mcp {
         let mut stream = TcpStream::connect(&self.address).unwrap();
         write!(
             stream,
-            "{verb} /mcp HTTP/1.1\r\nhost: x\r\nAuthorization: {secret}\r\nContent-Length: {}\r\n\r\n{body}",
+            "{verb} /mcp HTTP/1.1\r\nhost: 127.0.0.1\r\nAuthorization: {secret}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();

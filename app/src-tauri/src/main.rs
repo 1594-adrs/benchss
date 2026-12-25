@@ -3,6 +3,7 @@
 
 mod activity;
 mod config;
+mod external;
 mod human;
 mod library;
 mod named;
@@ -15,17 +16,20 @@ use std::time::Duration;
 use tauri::{Manager, RunEvent};
 
 use crate::activity::Activity;
+use crate::external::External;
 use crate::session::{Humans, Pause};
 
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Activity::default())
+        .manage(External::default())
         .manage(Humans::default())
         .manage(tournament::Answers::default())
         .manage(Pause::default())
         .invoke_handler(tauri::generate_handler![
             config::pick_program,
+            external::external_agent,
             session::check_variant,
             session::notation,
             session::start_match,
@@ -50,6 +54,10 @@ fn main() {
             library::open_match,
             library::delete_match,
         ])
+        .setup(|app| {
+            external::start_again(app.handle());
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .expect("the app cannot start");
     app.run(|app, event| {

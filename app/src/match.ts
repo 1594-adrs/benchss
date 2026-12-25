@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { initMessageButton } from "./agent";
 import {
   type Color, type MatchConfig, type MatchEvent, type Message, type SavedMatch, type SeatConfig,
   openMatch, playMove, resign, startMatch, stopMatch,
@@ -18,6 +19,7 @@ const stopButton = byId<HTMLButtonElement>("stop");
 const againButton = byId<HTMLButtonElement>("again");
 const retryButton = byId<HTMLButtonElement>("retry");
 const goOnButton = byId<HTMLButtonElement>("go-on");
+const messageButton = byId<HTMLButtonElement>("copy-message");
 
 type Unfinished = SavedMatch & { file: string };
 
@@ -37,6 +39,7 @@ function finish(text: string) {
   game.say(text, `${moves(game.count())}.`);
   resignButton.hidden = true;
   stopButton.hidden = true;
+  messageButton.hidden = true;
   retryButton.hidden = true;
   againButton.hidden = false;
   board.closePromotion();
@@ -68,6 +71,9 @@ function onMessage(message: Message) {
     case "your_turn":
       resignButton.disabled = false;
       game.ask(message.legal, (mv) => void playMove(message.color, mv));
+      break;
+    case "turn_taken":
+      game.takeTurn(message.color);
       break;
     case "saved":
       // Also sent in the middle of a match, once a move can be saved again.
@@ -118,6 +124,7 @@ async function start(config: MatchConfig) {
   retryButton.hidden = true;
   stopButton.hidden = false;
   resignButton.hidden = !humans.length;
+  messageButton.hidden = !COLORS.some((color) => seats?.[color].player.kind === "external");
   ready = true;
   early.forEach(onMessage);
 }
@@ -142,6 +149,7 @@ export function resume(saved: Unfinished) {
 }
 
 export function initMatch() {
+  initMessageButton();
   stopButton.addEventListener("click", async () => {
     if (await askFirst("Stop this match? It is saved, and you can resume it later.", "Stop match")) void stopMatch();
   });

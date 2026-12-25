@@ -201,11 +201,16 @@ fn limits_and_names_are_checked() {
     assert!(check(&["a", "b"], 21).is_err());
     assert!(check(&["a", " "], 1).is_err());
     assert!(check(&["a", " a "], 1).is_err());
-    let mut human = config(&["a", "b"], 1, "http://localhost:1");
-    let limits = json!({ "tool_calls": 1, "simulations": 1, "turn_seconds": null });
-    let seat = json!({ "player": { "kind": "human" }, "limits": limits });
-    human.players[1].seat = serde_json::from_value(seat).unwrap();
-    assert!(human.validate().err().unwrap().contains("b is human"));
+    for (kind, told) in [
+        ("human", "b is human"),
+        ("external", "b is an external agent"),
+    ] {
+        let mut human = config(&["a", "b"], 1, "http://localhost:1");
+        let limits = json!({ "tool_calls": 1, "simulations": 1, "turn_seconds": null });
+        let seat = json!({ "player": { "kind": kind }, "limits": limits });
+        human.players[1].seat = serde_json::from_value(seat).unwrap();
+        assert!(human.validate().err().unwrap().contains(told));
+    }
 }
 
 #[test]

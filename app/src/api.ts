@@ -21,6 +21,7 @@ export type MatchEvent =
 export type Message =
   | { kind: "event"; event: MatchEvent }
   | { kind: "your_turn"; color: Color; legal: string[] }
+  | { kind: "turn_taken"; color: Color }
   | { kind: "saved"; path: string }
   | { kind: "unsaved"; message: string }
   | { kind: "failed"; message: string };
