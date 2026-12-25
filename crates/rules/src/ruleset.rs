@@ -279,9 +279,8 @@ impl RuleSet {
     /// The variant as JSON that [`RuleSet::from_json`] loads back into the same variant.
     pub fn to_json(&self) -> String {
         let pieces: Vec<serde_json::Value> = self
-            .pieces
+            .custom_pieces()
             .iter()
-            .skip(STANDARD_PIECES.len())
             .map(|p| {
                 json!({
                     "letter": p.letter.to_char(),
@@ -311,10 +310,15 @@ impl RuleSet {
         &self.pieces
     }
 
+    /// The pieces that the variant adds to the six standard ones, in JSON order.
+    pub fn custom_pieces(&self) -> &[PieceDef] {
+        &self.pieces[STANDARD_PIECES.len()..]
+    }
+
     /// The variant as a Fairy-Stockfish `variants.ini` section named `benchss-<name>`.
     pub fn to_fairy_ini(&self) -> String {
         let mut ini = format!("[{}:chess]\n", self.fairy_variant());
-        for (i, piece) in self.pieces.iter().skip(STANDARD_PIECES.len()).enumerate() {
+        for (i, piece) in self.custom_pieces().iter().enumerate() {
             ini.push_str(&format!(
                 "customPiece{} = {}:{}\n",
                 i + 1,

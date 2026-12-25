@@ -7,7 +7,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 
 use crate::activity::Activity;
-use crate::tournament::write;
+use crate::storage::{self, write};
 
 const PORT: u16 = 47615;
 /// An agent that waits for its turn calls at least every 45 seconds.
@@ -34,10 +34,7 @@ pub struct Connection {
 }
 
 fn file(app: &AppHandle) -> Result<PathBuf, String> {
-    let folder = app.path().app_data_dir();
-    Ok(folder
-        .map_err(|error| error.to_string())?
-        .join("external-agent.json"))
+    storage::data(app, "external-agent.json")
 }
 
 fn read(path: &Path) -> Result<Settings, String> {

@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use benchss_arena::{Event, MatchRecord, MatchResult, RecordError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+
+use crate::storage;
 
 /// A match as its file keeps it. A `MatchRecord` reads it too.
 #[derive(Debug, Deserialize, Serialize)]
@@ -34,8 +36,7 @@ struct Summary {
 const NOT_A_MATCH: &str = "This is not the name of a saved match.";
 
 pub fn folder(app: &AppHandle) -> Result<PathBuf, String> {
-    let data = app.path().app_data_dir();
-    Ok(data.map_err(|error| error.to_string())?.join("matches"))
+    storage::data(app, "matches")
 }
 
 #[tauri::command(async)]

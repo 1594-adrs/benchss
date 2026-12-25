@@ -284,7 +284,7 @@ impl Engine {
 fn needs_variant_file(rules: &RuleSet) -> bool {
     let mut promotion: Vec<char> = rules.promotion().iter().map(|l| l.to_char()).collect();
     promotion.sort();
-    rules.pieces().len() > 6 || promotion != ['b', 'n', 'q', 'r']
+    !rules.custom_pieces().is_empty() || promotion != ['b', 'n', 'q', 'r']
 }
 
 struct VariantFile(PathBuf);

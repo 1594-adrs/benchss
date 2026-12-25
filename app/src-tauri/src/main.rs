@@ -8,6 +8,7 @@ mod human;
 mod library;
 mod named;
 mod session;
+mod storage;
 mod tournament;
 mod variants;
 
