@@ -1,6 +1,6 @@
 [package]
 name = "benchss-llm-players"
-version = "0.2.0"
+version = "0.2.1"
 edition.workspace = true
 
 [dependencies]
