@@ -177,11 +177,12 @@ function wait(color: Color, ms: number) {
   if (options.tellTurns) {
     say(`${nameOf(color)} is waiting for its service`, `The last request failed. Trying again in ${players.duration(ms)}.`);
   }
-  // Only the waits of a model behind an API are given back to its turn.
-  if (options.seats?.[color].player.kind === "llm") {
-    players.holdClock(ms);
-    timeBar.querySelector("i")?.getAnimations().forEach((animation) => animation.pause());
-  }
+  // Claude Code tells its waits, but not how long the request that failed took.
+  const back = players.holdClock(ms, options.seats?.[color].player.kind === "llm");
+  timeBar.querySelector("i")?.getAnimations().forEach((animation) => {
+    animation.pause();
+    animation.currentTime = Math.max(0, Number(animation.currentTime) - back);
+  });
   clearTimeout(waiting);
   waiting = setTimeout(() => {
     stopWaiting();
@@ -339,6 +340,7 @@ function addNote(event: MatchEvent) {
     tellTurn();
   }
   if ("Retrying" in event) wait(event.Retrying.color, event.Retrying.ms);
+  else players.answered();
   if (!showsOpenTurn()) return;
   if (thinking.dataset.turn !== "open") {
     drawNotes();

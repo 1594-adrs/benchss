@@ -163,6 +163,16 @@ async fn its_retries_are_told() {
     assert_eq!(record.result().unwrap().winner(), Some(Color::White));
 }
 
+#[tokio::test]
+async fn waits_for_its_service_do_not_spend_the_turn() {
+    let record = play(fake("waits")).await;
+    let spent = record.events.iter().find_map(|event| match event {
+        Event::Moved { ms, .. } => *ms,
+        _ => None,
+    });
+    assert!(spent.unwrap() < 2000, "{spent:?}");
+}
+
 #[test]
 fn a_program_that_cannot_play_fails_the_check() {
     let check = |path: PathBuf| {

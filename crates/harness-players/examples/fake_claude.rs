@@ -87,6 +87,16 @@ fn main() {
             mcp.call("move", json!({ "move": "e2e4" }));
             std::thread::sleep(Duration::from_secs(60));
         }
+        "waits" => {
+            println!(
+                "{}",
+                json!({ "type": "system", "subtype": "api_retry", "retry_delay_ms": 2000,
+                    "error_status": 529, "error": "overloaded" })
+            );
+            std::thread::sleep(Duration::from_secs(2));
+            mcp.call("move", json!({ "move": "e2e4" }));
+            std::thread::sleep(Duration::from_secs(60));
+        }
         "retries" => {
             println!(
                 "{}",

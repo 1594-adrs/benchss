@@ -108,6 +108,10 @@ fn is_variable_name(name: &str) -> bool {
 }
 
 impl SeatConfig {
+    pub fn is_human(&self) -> bool {
+        matches!(self.player, PlayerConfig::Human)
+    }
+
     pub fn is_external(&self) -> bool {
         matches!(self.player, PlayerConfig::External)
     }

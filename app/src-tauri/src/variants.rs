@@ -1,10 +1,11 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use benchss_rules::{RuleSet, RuleSetError};
 use serde::Serialize;
-use serde_json::json;
-use tauri::{AppHandle, Manager};
+use serde_json::{Value, json};
+use tauri::AppHandle;
+
+use crate::storage;
 
 /// No Betza step from d4 lands on or crosses h1 or a8, so the two kings a position needs change nothing.
 const REACH_FEN: &str = "k7/8/8/8/3A4/8/8/7K w - - 0 1";
@@ -57,8 +58,7 @@ pub fn delete_variant(app: AppHandle, name: String) -> Result<(), String> {
 }
 
 fn folder(app: &AppHandle) -> Result<PathBuf, String> {
-    let data = app.path().app_data_dir();
-    Ok(data.map_err(|error| error.to_string())?.join("variants"))
+    storage::data(app, "variants")
 }
 
 fn file(folder: &Path, name: &str) -> Result<PathBuf, String> {
@@ -110,18 +110,11 @@ fn save(folder: &Path, json: &str, overwrite: bool) -> Result<Option<PathBuf>, S
     if !overwrite && path.exists() {
         return Ok(None);
     }
-    let draft = path.with_extension("tmp");
-    let written = std::fs::create_dir_all(folder)
-        .and_then(|()| std::fs::File::create(&draft))
-        .and_then(|mut file| {
-            file.write_all(rules.to_json().as_bytes())?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&draft, &path));
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&draft);
-        return Err(error.to_string());
-    }
+    let variant: Value =
+        serde_json::from_str(&rules.to_json()).map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(folder)
+        .and_then(|()| storage::write(&path, &variant))
+        .map_err(|error| error.to_string())?;
     Ok(Some(path))
 }
 

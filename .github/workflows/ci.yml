@@ -26,6 +26,8 @@ jobs:
       # The Rust side of the app embeds the web files, so clippy and the tests need them.
       - run: npm run build
         working-directory: app
+      - run: npm test
+        working-directory: app
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The tests against Fairy-Stockfish are skipped: its binary is not downloaded here.
       - run: cargo test --workspace --release

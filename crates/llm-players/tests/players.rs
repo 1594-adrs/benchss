@@ -243,7 +243,7 @@ async fn anthropic_turns_continue_one_conversation() {
         requests[0].body,
         json!({
             "model": "test-model",
-            "max_tokens": 16000,
+            "max_tokens": 64000,
             "cache_control": { "type": "ephemeral" },
             "output_config": { "effort": "low" },
             "thinking": { "type": "adaptive", "display": "summarized" },

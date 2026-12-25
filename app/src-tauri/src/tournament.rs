@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
@@ -9,13 +9,14 @@ use benchss_arena::{Event, ForfeitReason, Match, MatchRecord, MatchResult, Seat}
 use benchss_rules::{Color, RuleSet};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::{Notify, watch};
 
 use crate::activity::Activity;
 use crate::config::{SeatConfig, rules};
 use crate::session::{Message, Sink, Variant, describe, forward};
+use crate::storage::{self, write};
 
 /// How uci-players words a forfeit for an answer that is not a legal move.
 const ILLEGAL_ENGINE_MOVE: &str = "the engine answered bestmove ";
@@ -50,11 +51,12 @@ impl Config {
             if !names.insert(name) {
                 return Err(format!("Two players are called {name}. Names must differ."));
             }
-            let seat = serde_json::to_value(seat).map_err(|error| error.to_string())?;
-            let kind = match seat["player"]["kind"].as_str() {
-                Some("human") => "human",
-                Some("external") => "an external agent",
-                _ => continue,
+            let kind = if seat.is_human() {
+                "human"
+            } else if seat.is_external() {
+                "an external agent"
+            } else {
+                continue;
             };
             return Err(format!(
                 "{name} is {kind}. Tournaments are for automatic players."
@@ -484,16 +486,6 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|&stopped| stopped).await;
 }
 
-/// Replaces the file in one step, so that closing the app never leaves half of it.
-pub(crate) fn write(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
-    let temporary = path.with_extension("tmp");
-    let mut file = std::fs::File::create(&temporary)?;
-    file.write_all(&serde_json::to_vec(value)?)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(temporary, path)
-}
-
 fn read_config(folder: &Path) -> Result<Config, String> {
     let bytes = std::fs::read(folder.join("tournament.json")).map_err(|error| error.to_string())?;
     serde_json::from_slice(&bytes).map_err(|error| error.to_string())
@@ -578,8 +570,7 @@ fn read_match(folder: &Path, n: usize) -> Result<MatchRecord, String> {
 }
 
 fn root(app: &AppHandle) -> Result<PathBuf, String> {
-    let data = app.path().app_data_dir();
-    Ok(data.map_err(|error| error.to_string())?.join("tournaments"))
+    storage::data(app, "tournaments")
 }
 
 /// Wakes the paused tournament; does nothing if none is paused.

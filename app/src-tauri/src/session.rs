@@ -18,9 +18,7 @@ use crate::config::{MatchConfig, SeatConfig, rules};
 use crate::external;
 use crate::human::HumanInput;
 use crate::library::{self, SavedMatch};
-use crate::tournament::write;
-
-const STANDARD_LETTERS: &str = "kqrbnp";
+use crate::storage::write;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -115,9 +113,8 @@ pub fn check_variant(json: Option<String>, saved: bool) -> Result<Variant, Strin
 
 pub(crate) fn describe(rules: &Arc<RuleSet>) -> Variant {
     let pieces = rules
-        .pieces()
+        .custom_pieces()
         .iter()
-        .filter(|piece| !STANDARD_LETTERS.contains(piece.letter.to_char()))
         .map(|piece| ExtraPiece {
             letter: piece.letter.to_char(),
             name: piece.name.clone(),

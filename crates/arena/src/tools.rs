@@ -9,7 +9,6 @@ use tokio::time::Instant;
 
 use crate::event::{Event, Recorder};
 
-const STANDARD_LETTERS: &str = "kqrbnp";
 const TURN_OVER: &str = "error: your turn is over.";
 const MAX_SIMULATED: usize = 16;
 const ECHO_CHARS: usize = 20;
@@ -152,11 +151,7 @@ pub fn intro(rules: &RuleSet, color: Color, limits: &Limits) -> String {
     lines.push(format!(
         "Finish every turn by calling move. Per turn you have {budget}. If you run out without moving, you lose."
     ));
-    let extra: Vec<_> = rules
-        .pieces()
-        .iter()
-        .filter(|p| !STANDARD_LETTERS.contains(p.letter.to_char()))
-        .collect();
+    let extra = rules.custom_pieces();
     if !extra.is_empty() {
         lines.push("Extra pieces:".to_owned());
         for piece in extra {
